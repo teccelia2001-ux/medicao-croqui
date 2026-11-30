@@ -906,17 +906,18 @@
     const busca = (ph) => `<label class="campo"><input id="filtro-obra" type="search" value="${esc(estado.filtroObra || "")}" placeholder="${ph}" autocomplete="off"></label>`;
     const nada = (txt) => `<p class="vazio">${txt}</p>`;
     if (ep) {
-      const lista = acha(todas);
+      // só as obras sem pasta (e, ao mexer numa pasta, as que já são dela): a de outra pasta não aparece
+      const lista = acha(todas.filter((o) => !pastaDe.has(o.id) || pastaDe.get(o.id).id === ep.id));
       return `<section class="bloco">
         <div class="pasta-escolha">
-          <div><h2>📁 ${esc(ep.nome)}</h2><small class="sub">Toque nas obras que vão para esta pasta (${plural(ep.sel.size, "escolhida", "escolhidas")}). A obra que está em outra pasta muda para esta.</small></div>
+          <div><h2>📁 ${esc(ep.nome)}</h2><small class="sub">Toque nas obras que vão para esta pasta (${plural(ep.sel.size, "escolhida", "escolhidas")}). Aparecem só as obras que ainda não estão em nenhuma pasta.</small></div>
           <div class="botoes-pasta">
             <button type="button" class="botao botao-pequeno" data-acao="pasta-salvar">✓ Salvar</button>
             <button type="button" class="botao botao-claro botao-pequeno" data-acao="pasta-cancelar">Cancelar</button>
           </div>
         </div>
         ${todas.length > 3 ? busca("Buscar pelo número, cidade ou supervisor") : ""}
-        <div id="lista-obras">${lista.map((o) => cartao(o, "escolha")).join("") || nada(termos.length ? "Nenhuma obra encontrada." : "Nenhuma obra ainda.")}</div>
+        <div id="lista-obras">${lista.map((o) => cartao(o, "escolha")).join("") || nada(termos.length ? "Nenhuma obra sem pasta encontrada." : "Todas as obras já estão em alguma pasta.")}</div>
       </section>`;
     }
     if (aberta) {
