@@ -38,9 +38,6 @@
     })(), // obras | projetos | backup | ajustes
     copias: null, // cópias de segurança deste aparelho (aba Backup)
     montandoBackup: false,
-    campo: null, // obras da Medição de Campo (aba Backup), carregadas ao pedir
-    lendoCampo: false,
-    trazendo: null, // { id, feitas, total } enquanto copia uma obra da Medição de Campo
     baixandoProj: null, // obra com o projeto sendo baixado
     espacoHtml: "", // espaço deste aparelho (Ajustes)
     novaVersao: null, // { numero, data } quando saiu versão nova
@@ -503,91 +500,8 @@ Ele não entra mais no app nem no painel, nos dois apps de medição. Não dá p
     }
     if (estado.aba === "backup") render();
   }
-  // ------------------------------------------------------------------ trazer da Medição de Campo
-  async function lerCampo() {
-    estado.lendoCampo = true;
-    render();
-    try { estado.campo = await Nuvem.listarObrasCampo(); } catch (e) {
-      if (e.status === 401) return sair();
-      avisar("Não deu para ler as obras da Medição de Campo: " + e.message, "erro", 8000);
-    }
-    estado.lendoCampo = false;
-    render();
-  }
-  function blocoCampo() {
-    const intro = `<p>Copia a obra da Medição de Campo para cá com os pontos, os serviços e as fotos, no nome do <b>mesmo supervisor</b> (ele vê a obra no app dele, como as outras). A obra da Medição de Campo não muda. Lá não tem projeto: depois de anexar o PDF no app, cada ponto é marcado no croqui em "Marcar no croqui".</p>`;
-    if (!estado.campo) return `<section class="bloco-ajuste">
-        <h2 class="titulo-ajuste">📥 Trazer obras da Medição de Campo</h2>
-        <div class="cartao cartao-ajuste">${intro}
-          <button type="button" class="botao" data-acao="ler-campo" ${estado.lendoCampo ? "disabled" : ""}>${estado.lendoCampo ? "Lendo…" : "Ver as obras da Medição de Campo"}</button>
-        </div>
-      </section>`;
-    const aqui = new Map((estado.obras || []).map((o) => [o.id, o]));
-    const numeros = new Set((estado.obras || []).map((o) => o.numero));
-    const b = normalizar(estado.filtro.busca);
-    const lista = estado.campo.filter((o) => !b || normalizar(`${o.numero} ${o.municipio} ${o.supervisor_nome}`).includes(b));
-    const t = estado.trazendo;
-    const linhas = lista.map((o) => {
-      const ja = aqui.has(o.id);
-      const acao = ja ? `<span class="trazida">✓ Já está no Croqui</span>`
-        : t?.id === o.id ? `<span class="sub">${t.total ? `Copiando fotos ${t.feitas} de ${t.total}…` : "Copiando…"}</span>`
-        : `<button type="button" class="mini" data-trazer="${o.id}" ${t ? "disabled" : ""}>📥 Trazer</button>`;
-      return `<tr>
-        <td><span class="chip-obra">${esc(o.numero)}</span>${!ja && numeros.has(o.numero) ? `<br><small class="aviso-mesmo">já existe outra ${esc(o.numero)} no Croqui</small>` : ""}</td>
-        <td>${esc(o.municipio || "—")}</td>
-        <td>${esc(o.supervisor_nome || "—")}</td>
-        <td class="num">${o.qtd_pontos}</td>
-        <td class="num valor">${M.fmtMoeda(Number(o.total || 0))}</td>
-        <td>${M.fmtHora(o.atualizada_em)}</td>
-        <td>${acao}</td>
-      </tr>`;
-    }).join("");
-    return `<section class="bloco-ajuste">
-        <h2 class="titulo-ajuste">📥 Trazer obras da Medição de Campo</h2>
-        <section class="filtros">
-          <label class="busca">Pesquisar obra <input id="f-busca" type="search" value="${esc(estado.filtro.busca)}" placeholder="Número da obra, cidade ou supervisor"></label>
-          <button type="button" class="mini" data-acao="ler-campo" ${estado.lendoCampo || t ? "disabled" : ""}>⟳ Atualizar</button>
-        </section>
-        <section class="cartao">
-          <h2>Obras da Medição de Campo <small>${lista.length === estado.campo.length ? estado.campo.length : `${lista.length} de ${estado.campo.length}`}</small></h2>
-          <div class="rolagem"><table>
-            <thead><tr><th>Obra</th><th>Cidade</th><th>Supervisor</th><th class="num">Pontos</th><th class="num">Valor</th><th>Alterada em</th><th>Croqui</th></tr></thead>
-            <tbody class="sem-clique">${linhas}</tbody>
-          </table></div>
-          ${!lista.length ? `<p class="vazio">Nenhuma obra ${estado.campo.length ? "encontrada" : "na Medição de Campo"}.</p>` : ""}
-          <div class="dica dica-cartao">${intro}</div>
-        </section>
-      </section>`;
-  }
-  async function trazerDaCampo(id) {
-    const o = estado.campo?.find((x) => x.id === id);
-    if (!o || estado.trazendo) return;
-    const outra = (estado.obras || []).find((x) => x.numero === o.numero && x.id !== id);
-    if (!confirm(`Trazer a obra ${o.numero} (${o.supervisor_nome || "supervisor"}, ${o.qtd_pontos} pontos) da Medição de Campo para o Croqui?
-
-Vêm os pontos, os serviços e as fotos. A obra da Medição de Campo não muda.${outra ? `
-
-Atenção: já existe outra obra ${o.numero} no Croqui. As duas vão ficar na lista.` : ""}`)) return;
-    estado.trazendo = { id, feitas: 0, total: 0 };
-    render();
-    try {
-      const r = await Nuvem.trazerDaCampo(id, (feitas, total) => {
-        estado.trazendo = { id, feitas, total };
-        if (estado.aba === "backup") render();
-      });
-      estado.obras = await Nuvem.listarObras();
-      avisar(r.ja ? `A obra ${o.numero} já estava no Croqui.` : `Obra ${o.numero} trazida, ${!r.fotos ? "sem fotos" : r.fotos === 1 ? "com 1 foto" : `com ${r.fotos} fotos`}. Ela aparece no app de ${o.supervisor_nome || "supervisor"}.`, "ok", 9000);
-    } catch (e) {
-      if (e.status === 401) return sair();
-      avisar(`Obra ${o.numero} não veio: ${e.message}`, "erro", 12000);
-    }
-    estado.trazendo = null;
-    render();
-  }
-
   function abaBackup() {
-    return `${blocoCampo()}
-      <section class="bloco-ajuste">
+    return `<section class="bloco-ajuste">
         <h2 class="titulo-ajuste">💾 Backup em arquivo</h2>
         <div class="cartao cartao-ajuste">
           <p>O arquivo leva <b>todas as obras do banco</b>${estado.obras ? ` (${estado.obras.length})` : ""}, de todos os supervisores, e as obras e cópias deste aparelho. As fotos não vão no arquivo. Guarde no computador ou no Drive.</p>
@@ -757,8 +671,6 @@ Atenção: já existe outra obra ${o.numero} no Croqui. As duas vão ficar na li
     }
     const pj = e.target.closest("[data-projeto]");
     if (pj) return arquivoProjeto(pj.dataset.id, pj.dataset.projeto);
-    const tz = e.target.closest("[data-trazer]");
-    if (tz) return trazerDaCampo(tz.dataset.trazer);
     const vo = e.target.closest("[data-abrir-obra]");
     if (vo) return abrir(vo.dataset.abrirObra);
     const g = e.target.closest("[data-gerar]");
@@ -798,7 +710,6 @@ Atenção: já existe outra obra ${o.numero} no Croqui. As duas vão ficar na li
       }
       case "restaurar-copia": return restaurarCopia(acao.dataset.id);
       case "baixar-backup": return baixarBackup();
-      case "ler-campo": return lerCampo();
       case "procurar-versao": return procurarVersao(true);
       case "atualizar-app": return atualizarApp();
       case "abrir-senha":

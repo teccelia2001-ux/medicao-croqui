@@ -279,8 +279,3 @@ tbody.sem-clique tr:hover { background: transparent; }
 .copia-selo { font-size: 12px; font-weight: 700; color: var(--verde); }
 .copia .botao { flex: none; }
 label.botao { cursor: pointer; }
-
-/* aba Backup: obras trazidas da Medição de Campo */
-.trazida { color: var(--verde); font-weight: 700; white-space: nowrap; }
-.aviso-mesmo { color: #b45309; font-weight: 600; }
-.bloco-ajuste > .filtros { margin: 0; }
