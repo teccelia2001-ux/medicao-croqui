@@ -195,6 +195,13 @@
   const baixarProjeto = async (obraId, tipo) =>
     (await chamar(`/storage/v1/object/authenticated/medicao-croqui/${caminhoProjeto(obraId, tipo)}`, { bruto: true, cache: "no-store" })).blob();
 
+  // pastas da lista de obras (supabase/07_pastas.sql): uma linha por login, com a lista inteira
+  const lerPastas = async () => (await chamar("/rest/v1/medicao_croqui_pastas?select=pastas,atualizada_em", { cache: "no-store" }))[0] || null;
+  const salvarPastas = (pastas, em) => chamar("/rest/v1/medicao_croqui_pastas?on_conflict=user_id", {
+    metodo: "POST", cabecalhos: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    corpo: { user_id: lerSessao()?.user?.id, pastas, atualizada_em: em || new Date().toISOString() },
+  });
+
   /** Sobe toda foto da obra que ainda não está no banco, inclusive a de ponto ou foto
    *  excluída: foto tirada nunca é apagada, nem do celular nem do banco. */
   async function enviarFotos(obraId) {
@@ -271,5 +278,6 @@
     configurada, ErroNuvem, lerSessao, entrar, sair, meuPerfil, catalogo, supervisores, alterarSupervisor, criarUsuario, trocarSenha, excluirUsuario,
     assinaturaPonto, basePontos,
     listarObras, baixarObra, apagarObra, enviarObra, enviarFotos, baixarFoto, listarFotos, listarFotosInfo, versaoObra, enviarProjeto, baixarProjeto,
+    lerPastas, salvarPastas,
   };
 })();

@@ -1286,3 +1286,20 @@ body { max-width: 100vw; }
 .copia-maior b { color: #15803d; }
 .copia-selo { font-size: 12px; font-weight: 700; color: #15803d; }
 .copia .botao { width: auto; flex: none; margin: 0; }
+
+/* pastas na lista de obras */
+.acoes-lista { display: flex; gap: 14px; align-items: center; }
+.chip-pasta { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 12px; background: #d97706; color: #fff; min-width: 0; max-width: 100%; }
+.chip-pasta b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pasta-item { background: #fffbeb; border-color: #fcd34d; }
+.tag-pasta { color: #b45309; font-weight: 600; }
+.linha-esq { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.marca-escolha { width: 26px; height: 26px; flex: none; border-radius: 8px; border: 2px solid var(--borda-campo); display: grid; place-items: center; font-weight: 800; color: #fff; background: #fff; }
+.obra-item.escolhida { border-color: #16a34a; box-shadow: 0 0 0 2px #16a34a inset; background: #f0fdf4; }
+.obra-item.escolhida .marca-escolha { background: #16a34a; border-color: #16a34a; }
+.pasta-escolha { position: sticky; top: 8px; z-index: 5; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 14px; background: #fffbeb; border: 1px solid #fcd34d; }
+.pasta-escolha h2 { margin: 0 0 4px; }
+.pasta-topo { flex-wrap: wrap; }
+.botoes-pasta { display: flex; flex-wrap: wrap; gap: 8px; }
+.botoes-pasta .botao { width: auto; }
+.link-voltar-pasta { align-self: flex-start; padding: 0; }

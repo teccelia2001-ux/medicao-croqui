@@ -484,6 +484,7 @@
           avisar("Obra atualizada com o que foi feito em outro aparelho.", "guardado");
         }
       }
+      await trazerPastas();
       if (estado.tela === "inicio") { await recarregarLocais(); render(); }
       if (avisando) avisar("Lista atualizada.");
     } catch (e) {
@@ -814,6 +815,207 @@
     return visiveis.sort((a, b) => (b.atualizada_em || "").localeCompare(a.atualizada_em || ""));
   }
 
+  // ---------- pastas: obras juntas numa pasta (pedido 30/11/2026). As pastas são de quem
+  // organiza (cada login tem as suas, também o administrador com as obras dos outros): a lista
+  // inteira fica no aparelho e sobe para o banco (supabase/07_pastas.sql, uma linha por login).
+  // Uma obra fica numa pasta só. Nada da obra muda: é só a arrumação da lista.
+  const chavePastas = () => `pastas_${estado.perfil?.user_id || ""}`;
+  let pastasSemTabela = false; // banco ainda sem a tabela: ficam só no aparelho
+  const semTabelaPastas = (e) => e?.status === 404 || /medicao_croqui_pastas/.test(e?.message || "");
+  async function carregarPastas() {
+    const dono = estado.perfil?.user_id || "";
+    const g = await Banco.ler(chavePastas(), null);
+    estado.pastas = g?.lista || [];
+    estado.pastasDe = dono;
+  }
+  async function gravarPastas(lista) {
+    estado.pastas = lista;
+    await Banco.gravar(chavePastas(), { lista, pendente: true, em: new Date().toISOString() });
+    subirPastas();
+  }
+  async function subirPastas() {
+    const g = await Banco.ler(chavePastas(), null);
+    if (!g?.pendente || pastasSemTabela || !navigator.onLine || !Nuvem.lerSessao()) return;
+    try {
+      await Nuvem.salvarPastas(g.lista, g.em);
+      const agora = await Banco.ler(chavePastas(), null);
+      if (agora?.em === g.em) await Banco.gravar(chavePastas(), { ...agora, pendente: false });
+    } catch (e) {
+      if (semTabelaPastas(e)) pastasSemTabela = true;
+    }
+  }
+  /** as pastas do banco (feitas em outro aparelho com o mesmo login); as daqui por enviar sobem antes */
+  async function trazerPastas() {
+    if (estado.pastasDe !== (estado.perfil?.user_id || "")) await carregarPastas();
+    const g = await Banco.ler(chavePastas(), null);
+    if (g?.pendente) return subirPastas();
+    if (pastasSemTabela) return;
+    try {
+      const r = await Nuvem.lerPastas();
+      if (!r) return;
+      if ((await Banco.ler(chavePastas(), null))?.pendente) return; // mexeram enquanto chegava
+      const lista = Array.isArray(r.pastas) ? r.pastas : [];
+      if (JSON.stringify(lista) === JSON.stringify(estado.pastas)) return;
+      estado.pastas = lista;
+      await Banco.gravar(chavePastas(), { lista, pendente: false, em: r.atualizada_em });
+    } catch (e) {
+      if (semTabelaPastas(e)) pastasSemTabela = true;
+    }
+  }
+  const nomePastaValido = (nome, outraDe = null) => {
+    const n = String(nome || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!n) return null;
+    if ((estado.pastas || []).some((p) => p.id !== outraDe && normalizar(p.nome) === normalizar(n))) {
+      avisar(`Já existe a pasta ${n}.`, "erro");
+      return null;
+    }
+    return n;
+  };
+  /** lista da tela inicial: as pastas e as obras fora delas; dentro de uma pasta, as obras
+   *  dela; escolhendo as obras de uma pasta, todas com a marca */
+  function listaInicioHtml(todas, termos) {
+    const pastas = estado.pastas || [];
+    const ids = new Set(todas.map((o) => o.id));
+    const pastaDe = new Map();
+    for (const p of pastas) for (const id of p.obras || []) if (ids.has(id) && !pastaDe.has(id)) pastaDe.set(id, p);
+    const acha = (lista) => termos.length ? lista.filter((o) => termos.every((t) => normalizar(`${o.numero} ${o.cidade} ${o.supervisor || ""}`).includes(t))) : lista;
+    const ep = estado.escolhaPasta;
+    const aberta = (!ep && pastas.find((p) => p.id === estado.pastaAberta)) || null;
+    const cartao = (o, modo = "") => {
+      const pasta = pastaDe.get(o.id);
+      const sel = modo === "escolha" && ep.sel.has(o.id);
+      const mostraPasta = pasta && (modo === "escolha" ? pasta.id !== ep.id : modo !== "pasta" && termos.length);
+      const lixo = o.meu && modo !== "escolha";
+      return `<div class="obra-cartao${lixo ? " com-lixo" : ""}"><button type="button" class="cartao obra-item${sel ? " escolhida" : ""}" ${modo === "escolha" ? `data-acao="pasta-marcar" aria-pressed="${sel}"` : `data-acao="abrir-obra"`} data-id="${o.id}">
+        <div class="linha-topo"><span class="linha-esq">${modo === "escolha" ? `<span class="marca-escolha" aria-hidden="true">${sel ? "✓" : ""}</span>` : ""}<span class="chip-obra"><small>OBRA</small><b>${esc(o.numero)}</b></span></span><b class="valor">${M.fmtMoeda(o.total)}</b></div>
+        ${o.cidade ? `<p class="sub">${esc(o.cidade)}</p>` : ""}
+        <small class="sub">${o.croqui ? "🗺 " : ""}${plural(o.pontos, "ponto", "pontos")}${o.fotos != null ? " · " + plural(o.fotos, "foto", "fotos") : ""}${o.supervisor ? " · " + esc(o.supervisor) : ""}</small>
+        ${mostraPasta ? `<small class="tag-pasta">📁 ${esc(pasta.nome)}</small>` : ""}
+        <div class="linha-topo">${o.selo}<small class="sub">alterada ${M.fmtHora(o.atualizada_em)}</small></div>
+      </button>${lixo ? `<button type="button" class="obra-lixo" data-acao="excluir-obra-lista" data-id="${o.id}" aria-label="Excluir a obra ${esc(o.numero)}" title="Excluir obra">🗑</button>` : ""}</div>`;
+    };
+    const cartaoPasta = (p) => {
+      const obras = todas.filter((o) => pastaDe.get(o.id) === p);
+      const ultima = obras.reduce((m, o) => (o.atualizada_em || "") > m ? o.atualizada_em : m, "");
+      return `<div class="obra-cartao"><button type="button" class="cartao obra-item pasta-item" data-acao="abrir-pasta" data-id="${esc(p.id)}">
+        <div class="linha-topo"><span class="chip-pasta">📁 <b>${esc(p.nome)}</b></span><b class="valor">${M.fmtMoeda(obras.reduce((s, o) => s + Number(o.total || 0), 0))}</b></div>
+        <small class="sub">${obras.length ? `${plural(obras.length, "obra", "obras")}: ${esc(obras.slice(0, 3).map((o) => o.numero).join(", "))}${obras.length > 3 ? "…" : ""}` : "Pasta vazia"}</small>
+        <div class="linha-topo"><span></span>${ultima ? `<small class="sub">alterada ${M.fmtHora(ultima)}</small>` : ""}</div>
+      </button></div>`;
+    };
+    const busca = (ph) => `<label class="campo"><input id="filtro-obra" type="search" value="${esc(estado.filtroObra || "")}" placeholder="${ph}" autocomplete="off"></label>`;
+    const nada = (txt) => `<p class="vazio">${txt}</p>`;
+    if (ep) {
+      const lista = acha(todas);
+      return `<section class="bloco">
+        <div class="pasta-escolha">
+          <div><h2>📁 ${esc(ep.nome)}</h2><small class="sub">Toque nas obras que vão para esta pasta (${plural(ep.sel.size, "escolhida", "escolhidas")}). A obra que está em outra pasta muda para esta.</small></div>
+          <div class="botoes-pasta">
+            <button type="button" class="botao botao-pequeno" data-acao="pasta-salvar">✓ Salvar</button>
+            <button type="button" class="botao botao-claro botao-pequeno" data-acao="pasta-cancelar">Cancelar</button>
+          </div>
+        </div>
+        ${todas.length > 3 ? busca("Buscar pelo número, cidade ou supervisor") : ""}
+        <div id="lista-obras">${lista.map((o) => cartao(o, "escolha")).join("") || nada(termos.length ? "Nenhuma obra encontrada." : "Nenhuma obra ainda.")}</div>
+      </section>`;
+    }
+    if (aberta) {
+      const dela = todas.filter((o) => pastaDe.get(o.id) === aberta);
+      const lista = acha(dela);
+      return `<section class="bloco">
+        <button type="button" class="link link-voltar-pasta" data-acao="pasta-fechar">‹ Todas as obras</button>
+        <div class="linha-topo pasta-topo"><h2>📁 ${esc(aberta.nome)} <small class="sub-inline">(${dela.length})</small></h2>
+          <div class="botoes-pasta">
+            <button type="button" class="botao botao-claro botao-pequeno" data-acao="pasta-escolher">☑ Escolher obras</button>
+            <button type="button" class="botao botao-claro botao-pequeno" data-acao="pasta-renomear">✏ Renomear</button>
+            <button type="button" class="botao botao-claro botao-pequeno" data-acao="pasta-desfazer">Desfazer pasta</button>
+          </div></div>
+        ${dela.length > 3 ? busca("Buscar nesta pasta") : ""}
+        <div id="lista-obras">${lista.map((o) => cartao(o, "pasta")).join("") || nada(termos.length ? "Nenhuma obra encontrada nesta pasta." : "Pasta vazia. Toque em <b>☑ Escolher obras</b> para colocar obras nela.")}</div>
+      </section>`;
+    }
+    // buscando: as obras de todas as pastas também (com o nome da pasta) e as pastas pelo nome
+    const vistas = termos.length ? acha(todas) : todas.filter((o) => !pastaDe.has(o.id));
+    const vistasPastas = termos.length ? pastas.filter((p) => termos.every((t) => normalizar(p.nome).includes(t))) : pastas;
+    return `<section class="bloco">
+        <div class="linha-topo"><h2>Obras ${todas.length ? `<small class="sub-inline">(${todas.length})</small>` : ""}</h2>
+          <span class="acoes-lista"><button type="button" class="link" data-acao="nova-pasta">📁 Nova pasta</button>
+          <button type="button" class="link" data-acao="atualizar-lista">⟳ Atualizar</button></span></div>
+        ${todas.length > 3 || pastas.length ? busca("Buscar obra (número, cidade, supervisor) ou pasta") : ""}
+        <div id="lista-obras">${vistasPastas.map(cartaoPasta).join("")}${vistas.map((o) => cartao(o)).join("")}${vistasPastas.length || vistas.length ? ""
+          : termos.length ? nada("Nenhuma obra encontrada.")
+            : estado.remotas === null && estado.online ? nada("Carregando as obras do banco…")
+              : nada("Nenhuma obra ainda. Toque em <b>Nova obra</b> para começar.")}</div>
+      </section>`;
+  }
+  async function acaoPasta(acao, alvo) {
+    const pastas = estado.pastas || [];
+    const aberta = pastas.find((p) => p.id === estado.pastaAberta);
+    const emOrdem = (lista) => lista.sort((x, y) => x.nome.localeCompare(y.nome, "pt-BR", { numeric: true }));
+    switch (acao) {
+      case "nova-pasta": {
+        const nome = nomePastaValido(prompt("Nome da pasta (ex.: o bairro, o mês ou o projeto):"));
+        if (!nome) return;
+        Object.assign(estado, { escolhaPasta: { id: null, nome, sel: new Set() }, filtroObra: "" });
+        render();
+        return scrollTo(0, 0);
+      }
+      case "abrir-pasta":
+        Object.assign(estado, { pastaAberta: alvo.dataset.id, filtroObra: "" });
+        render();
+        return scrollTo(0, 0);
+      case "pasta-fechar":
+        Object.assign(estado, { pastaAberta: null, filtroObra: "" });
+        return render();
+      case "pasta-escolher":
+        if (!aberta) return;
+        Object.assign(estado, { escolhaPasta: { id: aberta.id, nome: aberta.nome, sel: new Set(aberta.obras || []) }, filtroObra: "" });
+        return render();
+      case "pasta-marcar": {
+        const s = estado.escolhaPasta?.sel, id = alvo.dataset.id;
+        if (!s) return;
+        if (!s.delete(id)) s.add(id);
+        return render();
+      }
+      case "pasta-cancelar":
+        Object.assign(estado, { escolhaPasta: null, filtroObra: "" });
+        return render();
+      case "pasta-salvar": {
+        const ep = estado.escolhaPasta;
+        if (!ep) return;
+        const escolhidas = [...ep.sel];
+        // a obra fica numa pasta só: sai da outra
+        let lista = pastas.map((p) => p.id === ep.id ? p : { ...p, obras: (p.obras || []).filter((id) => !ep.sel.has(id)) });
+        let id = ep.id;
+        if (id) lista = lista.map((p) => p.id === id ? { ...p, obras: escolhidas } : p);
+        else {
+          id = novoId();
+          lista = [...lista, { id, nome: ep.nome, obras: escolhidas, criada_em: new Date().toISOString() }];
+        }
+        Object.assign(estado, { escolhaPasta: null, pastaAberta: id, filtroObra: "" });
+        await gravarPastas(emOrdem(lista));
+        avisar(`Pasta ${ep.nome}: ${plural(escolhidas.length, "obra", "obras")}.`, "ok");
+        render();
+        return scrollTo(0, 0);
+      }
+      case "pasta-renomear": {
+        if (!aberta) return;
+        const nome = nomePastaValido(prompt("Novo nome da pasta:", aberta.nome), aberta.id);
+        if (!nome || nome === aberta.nome) return;
+        await gravarPastas(emOrdem(pastas.map((p) => p.id === aberta.id ? { ...p, nome } : p)));
+        return render();
+      }
+      case "pasta-desfazer": {
+        if (!aberta) return;
+        if (!confirm(`Desfazer a pasta ${aberta.nome}? As obras dela voltam para a lista. Nenhuma obra é apagada.`)) return;
+        estado.pastaAberta = null;
+        await gravarPastas(pastas.filter((p) => p.id !== aberta.id));
+        avisar(`Pasta ${aberta.nome} desfeita. As obras voltaram para a lista.`);
+        return render();
+      }
+    }
+  }
+
   /** Exclui a obra do celular e põe na fila para sair do banco, depois de confirmar.
    *  Vale para a obra aberta e para a do cartão (mesmo a que só está no banco). */
   async function excluirObra(id, numero, pontos) {
@@ -837,15 +1039,10 @@
     const mf = modoFotos();
     const termos = normalizar(estado.filtroObra || "").split(/\s+/).filter(Boolean);
     const todas = obrasDaLista();
-    const vistas = termos.length
-      ? todas.filter((o) => termos.every((t) => normalizar(`${o.numero} ${o.cidade} ${o.supervisor || ""}`).includes(t)))
-      : todas;
-    const cartao = (o) => `<div class="obra-cartao${o.meu ? " com-lixo" : ""}"><button type="button" class="cartao obra-item" data-acao="abrir-obra" data-id="${o.id}">
-        <div class="linha-topo"><span class="chip-obra"><small>OBRA</small><b>${esc(o.numero)}</b></span><b class="valor">${M.fmtMoeda(o.total)}</b></div>
-        ${o.cidade ? `<p class="sub">${esc(o.cidade)}</p>` : ""}
-        <small class="sub">${o.croqui ? "🗺 " : ""}${plural(o.pontos, "ponto", "pontos")}${o.fotos != null ? " · " + plural(o.fotos, "foto", "fotos") : ""}${o.supervisor ? " · " + esc(o.supervisor) : ""}</small>
-        <div class="linha-topo">${o.selo}<small class="sub">alterada ${M.fmtHora(o.atualizada_em)}</small></div>
-      </button>${o.meu ? `<button type="button" class="obra-lixo" data-acao="excluir-obra-lista" data-id="${o.id}" aria-label="Excluir a obra ${esc(o.numero)}" title="Excluir obra">🗑</button>` : ""}</div>`;
+    if (estado.pastasDe !== (estado.perfil?.user_id || "")) {
+      estado.pastasDe = estado.perfil?.user_id || "";
+      carregarPastas().then(() => estado.tela === "inicio" && render());
+    }
     return `<div class="pagina pagina-larga">
       ${topo("", null, estado.perfil?.admin ? `<nav class="troca" aria-label="Trocar entre app e painel"><span class="ativo">📱 App</span><a href="painel.html">📊 Painel</a></nav>` : `<button type="button" class="link link-ajustes" data-acao="conta" aria-label="Ajustes">⚙<span> Ajustes</span></button>`)}
       ${estado.novaVersao ? `<div class="faixa faixa-ok faixa-versao"><span>Nova versão ${esc(estado.novaVersao.numero)} do app disponível.</span><button type="button" class="botao botao-pequeno" data-acao="atualizar-app">⬇ Atualizar agora</button></div>` : ""}
@@ -861,15 +1058,7 @@
       ${mf ? `<div class="faixa faixa-fotos">📷 <b>Modo só fotos neste aparelho.</b> Abra a obra, toque num ponto já criado e tire as fotos. Os pontos lançados no outro aparelho aparecem sozinhos em poucos segundos. Aqui não dá para mudar nada do que foi lançado.</div>`
         : `<button type="button" class="botao botao-grande" data-acao="nova-obra">+ Nova obra</button>`}
       ${instalarHtml()}
-      <section class="bloco">
-        <div class="linha-topo"><h2>Obras ${todas.length ? `<small class="sub-inline">(${todas.length})</small>` : ""}</h2>
-          <button type="button" class="link" data-acao="atualizar-lista">⟳ Atualizar</button></div>
-        ${todas.length > 3 ? `<label class="campo"><input id="filtro-obra" type="search" value="${esc(estado.filtroObra || "")}" placeholder="Buscar pelo número, cidade ou supervisor" autocomplete="off"></label>` : ""}
-        <div id="lista-obras">${vistas.map(cartao).join("")
-          || (termos.length ? `<p class="vazio">Nenhuma obra encontrada.</p>`
-            : estado.remotas === null && estado.online ? `<p class="vazio">Carregando as obras do banco…</p>`
-              : `<p class="vazio">Nenhuma obra ainda. Toque em <b>Nova obra</b> para começar.</p>`)}</div>
-      </section>
+      ${listaInicioHtml(todas, termos)}
     </div>`;
   }
 
@@ -3677,6 +3866,16 @@
       case "filtro":
         estado.filtro = alvo.dataset.f;
         return render();
+      case "nova-pasta":
+      case "abrir-pasta":
+      case "pasta-fechar":
+      case "pasta-escolher":
+      case "pasta-marcar":
+      case "pasta-cancelar":
+      case "pasta-salvar":
+      case "pasta-renomear":
+      case "pasta-desfazer":
+        return acaoPasta(alvo.dataset.acao, alvo);
       case "atualizar-lista":
         avisar("Atualizando…", "guardado");
         await enviarPendentes();
