@@ -185,6 +185,53 @@
   const baixarProjeto = async (obraId, tipo) =>
     (await chamar(`/storage/v1/object/authenticated/medicao-croqui/${caminhoProjeto(obraId, tipo)}`, { bruto: true, cache: "no-store" })).blob();
 
+  // ---------------------------------------------------------------- da Medição de Campo
+  // O administrador traz obras da Medição de Campo (mesmo banco, tabela medicao_obras e fotos
+  // em medicao-fotos/<obra>/). Fotos primeiro, depois a obra (supabase/06_trazer_da_campo.sql).
+  const listarObrasCampo = () => chamar("/rest/v1/medicao_obras_lista?select=*&order=atualizada_em.desc&limit=500");
+  async function nomesNaPasta(bucket, pasta) {
+    const nomes = [];
+    for (let de = 0; ; de += 1000) {
+      const parte = await chamar(`/storage/v1/object/list/${bucket}`, { metodo: "POST", corpo: { prefix: `${pasta}/`, limit: 1000, offset: de } });
+      nomes.push(...parte.filter((o) => o.id && o.name).map((o) => o.name));
+      if (parte.length < 1000) break;
+    }
+    return nomes;
+  }
+  async function copiarFotoDaCampo(obraId, nome) {
+    const chave = `${obraId}/${nome}`;
+    try {
+      await chamar("/storage/v1/object/copy", { metodo: "POST", corpo: { bucketId: "medicao-fotos", sourceKey: chave, destinationBucket: "medicao-croqui", destinationKey: chave } });
+    } catch (e) {
+      if (e.status === 0 || e.status === 401) throw e;
+      // banco sem cópia entre pastas: baixa e sobe de novo
+      const blob = await (await chamar(`/storage/v1/object/authenticated/medicao-fotos/${chave}`, { bruto: true, cache: "no-store" })).blob();
+      await chamar(`/storage/v1/object/medicao-croqui/${chave}`, { metodo: "POST", corpo: blob, cabecalhos: { "Content-Type": "image/jpeg", "x-upsert": "true" } });
+    }
+  }
+  /** copia as fotos que faltam e depois a obra. `andando(feitas, total)` a cada foto.
+   *  Devolve { fotos, copiadas, ja } (ja = a obra já estava no Croqui) */
+  async function trazerDaCampo(obraId, andando = () => {}) {
+    const daCampo = await nomesNaPasta("medicao-fotos", obraId);
+    const aqui = new Set(await nomesNaPasta("medicao-croqui", obraId));
+    const faltam = daCampo.filter((n) => !aqui.has(n));
+    let copiadas = 0, falhas = 0;
+    for (const nome of faltam) {
+      try { await copiarFotoDaCampo(obraId, nome); copiadas++; } catch (e) {
+        if (e.status === 0 || e.status === 401) throw e;
+        falhas++;
+      }
+      andando(copiadas + falhas, faltam.length);
+    }
+    // sem todas as fotos a obra não vem (o supervisor abriria pontos com foto faltando)
+    if (falhas) throw new ErroNuvem(`${falhas === 1 ? "1 foto não copiou" : `${falhas} fotos não copiaram`}. Toque de novo em Trazer: as que já vieram não copiam outra vez.`, 500);
+    const r = await chamar("/rest/v1/rpc/croqui_trazer_da_campo", { metodo: "POST", corpo: { p_id: obraId } }).catch((e) => {
+      if (e.status === 404 || /croqui_trazer_da_campo/.test(e.message || "")) throw new ErroNuvem("Falta rodar no Supabase o arquivo supabase/06_trazer_da_campo.sql.", e.status);
+      throw e;
+    });
+    return { fotos: daCampo.length, copiadas, ja: r === "ja" };
+  }
+
   /** Sobe toda foto da obra que ainda não está no banco, inclusive a de ponto ou foto
    *  excluída: foto tirada nunca é apagada, nem do celular nem do banco. */
   async function enviarFotos(obraId) {
@@ -261,5 +308,6 @@
     configurada, ErroNuvem, lerSessao, entrar, sair, meuPerfil, catalogo, supervisores, alterarSupervisor, criarUsuario, trocarSenha, excluirUsuario,
     assinaturaPonto, basePontos,
     listarObras, baixarObra, apagarObra, enviarObra, enviarFotos, baixarFoto, listarFotos, listarFotosInfo, versaoObra, enviarProjeto, baixarProjeto,
+    listarObrasCampo, trazerDaCampo,
   };
 })();
