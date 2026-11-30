@@ -1,2 +1,4 @@
 # fica só no computador: páginas de teste, catálogo com valores e projetos de exemplo
 exemplo/
+# fica só no computador: base do banco (logins e catálogo com os preços, herdada da Medição de Campo)
+ferramentas/
