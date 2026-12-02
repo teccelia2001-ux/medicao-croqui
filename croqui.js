@@ -28,7 +28,8 @@
       const t = setInterval(() => {
         if (window.pdfjsLib) {
           clearInterval(t);
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js";
+          // o croqui baixado (croqui-arquivo.js) traz o worker dentro do arquivo
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = window.PDFJS_WORKER || PDFJS + "pdf.worker.min.js";
           ok(window.pdfjsLib);
         } else if (++n > 300) {
           clearInterval(t);

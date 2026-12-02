@@ -2165,14 +2165,14 @@
     </div>`;
   }
 
-  function atualizarMarcas() {
-    if (!visor || estado.tela !== "croqui" || !estado.obra) return;
-    const o = estado.obra, pag = estado.cqPag;
+  /** o que o visor mostra numa folha: os pontos, os vãos (linha e metragem), as anotações e o
+   *  rascunho. `sel` = o que está escolhido na tela; sem ele, como no croqui baixado */
+  function marcasDaFolha(o, pag, sel = {}) {
     const lista = postes(o)
       .filter((p) => p.croqui && (p.croqui.pag || 1) === pag)
       .map((p) => ({
         id: p.id, nome: p.nome, x: p.croqui.x, y: p.croqui.y,
-        classe: [p.itens.length ? "cq-com" : "cq-sem", p.id === estado.cqSel ? "cq-sel" : "", p.id === estado.cqMover ? "cq-movendo" : ""].join(" "),
+        classe: [p.itens.length ? "cq-com" : "cq-sem", p.id === sel.ponto ? "cq-sel" : "", p.id === sel.mover ? "cq-movendo" : ""].join(" "),
       }));
     // vãos: linha entre os dois postes e a metragem no meio (o meio segue os postes)
     const linhas = [];
@@ -2182,19 +2182,28 @@
       // de quadradinho a quadradinho (achado pelo app ou ajustado); sem isso, entre os (P)
       const [a, b] = v.vao.linha ? v.vao.linha.map(([x, y]) => ({ x, y })) : [ra, rb];
       const x = arred((a.x + b.x) / 2), y = arred((a.y + b.y) / 2);
-      if (!v.croqui || v.croqui.x !== x || v.croqui.y !== y || (v.croqui.pag || 1) !== pag) v.croqui = { pag, x, y };
-      linhas.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, classe: `cq-vao-linha${medidasVao(v) ? "" : " cq-vao-linha-sm"}${v.id === estado.cqSel || v.id === estado.cqAjuste?.id ? " cq-vao-sel" : ""}${v.vao.linha ? "" : " cq-vao-solta"}` });
-      lista.push({ id: v.id, nome: medidasVao(v) || "vão", x, y, classe: ["cq-vao", medidasVao(v) ? "" : "cq-vao-sm", v.itens.length ? "cq-com" : "", v.id === estado.cqSel ? "cq-sel" : ""].join(" ") });
+      if (sel.gravar && (!v.croqui || v.croqui.x !== x || v.croqui.y !== y || (v.croqui.pag || 1) !== pag)) v.croqui = { pag, x, y };
+      linhas.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, classe: `cq-vao-linha${medidasVao(v) ? "" : " cq-vao-linha-sm"}${v.id === sel.ponto || v.id === sel.ajuste ? " cq-vao-sel" : ""}${v.vao.linha ? "" : " cq-vao-solta"}` });
+      lista.push({ id: v.id, nome: medidasVao(v) || "vão", x, y, classe: ["cq-vao", medidasVao(v) ? "" : "cq-vao-sm", v.itens.length ? "cq-com" : "", v.id === sel.ponto ? "cq-sel" : ""].join(" ") });
     }
     // anotações do campo, em azul
     const an = o.anotacoes || {};
     for (const n of an.notas || []) {
       if (n.pag !== pag) continue;
       const t = n.texto.length > 70 ? n.texto.slice(0, 67) + "…" : n.texto;
-      lista.push({ id: `nota:${n.id}`, nome: t, x: n.x, y: n.y, classe: `cq-nota${estado.cqNota?.id === n.id ? " cq-nota-sel" : ""}${estado.cqMoverNota === n.id ? " cq-movendo" : ""}` });
+      lista.push({ id: `nota:${n.id}`, nome: t, x: n.x, y: n.y, classe: `cq-nota${sel.nota === n.id ? " cq-nota-sel" : ""}${sel.moverNota === n.id ? " cq-movendo" : ""}` });
     }
+    return { lista, linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts })) };
+  }
+
+  function atualizarMarcas() {
+    if (!visor || estado.tela !== "croqui" || !estado.obra) return;
+    const o = estado.obra, pag = estado.cqPag;
+    const { lista, linhas, tracos } = marcasDaFolha(o, pag, {
+      ponto: estado.cqSel, mover: estado.cqMover, ajuste: estado.cqAjuste?.id, nota: estado.cqNota?.id, moverNota: estado.cqMoverNota, gravar: true,
+    });
     visor.marcas(lista);
-    visor.camada({ linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts })) });
+    visor.camada({ linhas, tracos });
     visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null);
     const n = estado.cqNovo;
     const aj = estado.cqAjuste; // ajustando o vão: o 1º poste tocado fica marcado
@@ -3005,6 +3014,9 @@
     if (dica) dica.innerHTML = vaoDica(p);
   }
 
+  /** ⬇ Croqui: uma página .html com o mesmo visor do app (croqui.js e croqui-arquivo.js vão
+   *  dentro), o projeto e os pontos. Abre em qualquer navegador; no zoom o desenho fica nítido e
+   *  os pontos não crescem junto (antes era um PDF com a folha em foto: tudo crescia junto) */
   async function baixarCroqui() {
     const o = estado.obra;
     if (!o?.projeto || estado.baixandoCroqui) return;
@@ -3015,30 +3027,74 @@
       const proj = await garantirProjeto(o);
       if (!proj) throw new Error(navigator.onLine ? "Não deu para baixar o projeto desta obra." : "Sem internet: o projeto desta obra não está neste celular.");
       const total = await Croqui.paginas(proj);
-      const an = o.anotacoes || {};
-      const naFolha = (c, pag) => c && (c.pag || 1) === pag;
       const folhas = [];
       for (let pag = 1; pag <= total; pag++) {
-        const f = {
-          pag, giro: giroDa(o, pag),
-          marcas: postes(o).filter((p) => naFolha(p.croqui, pag)).map((p) => ({ nome: p.nome, x: p.croqui.x, y: p.croqui.y, cor: p.itens.length ? Croqui.COR_COM : Croqui.COR_SEM })),
-          vaos: o.pontos.filter((v) => v.vao && naFolha(v.croqui, pag)).map((v) => {
-            const ra = pontoPorId(v.vao.de)?.croqui, rb = pontoPorId(v.vao.para)?.croqui;
-            const linha = v.vao.linha || (ra && rb ? [[ra.x, ra.y], [rb.x, rb.y]] : null);
-            return { x: v.croqui.x, y: v.croqui.y, linha, texto: `${pontaDoVao(v, "de")}–${pontaDoVao(v, "para")}${medidasVao(v) ? " · " + medidasVao(v) : ""}`, cor: medidasVao(v) ? null : Croqui.COR_VAO_SM };
-          }),
-          tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => t.pts),
-          notas: (an.notas || []).filter((n) => n.pag === pag).map((n) => ({ x: n.x, y: n.y, texto: n.texto })),
-        };
-        // só as folhas com alguma coisa marcada (a 1ª sempre)
-        if (pag === 1 || f.marcas.length || f.vaos.length || f.tracos.length || f.notas.length) folhas.push(f);
+        const qtd = M.pontosReais(o.pontos).filter((p) => !p.vao && p.croqui && (p.croqui.pag || 1) === pag).length;
+        folhas.push({ pag, giro: giroDa(o, pag), rotulo: o.projeto.folhas?.[pag] ? rotuloFolha(o, pag) : "", qtd, ...marcasDaFolha(o, pag) });
       }
-      const blob = await Croqui.croquiAnotado(proj, folhas, {
-        titulo: `Obra ${o.numero}${o.municipio ? " · " + o.municipio : ""}`,
-        aoAndar: (f, t) => { if (t > 1 && f < t) avisar(`Montando o croqui… folha ${f + 1} de ${t}`, "guardado"); },
-      });
-      baixar(blob, `CROQUI OBRA ${o.numero}.pdf`);
-      avisar("Croqui baixado.");
+      // o que aparece ao tocar: serviços do ponto ou do vão, e o texto inteiro da anotação
+      const info = {};
+      const itens = (p) => p.itens.map((it) => ({ q: M.fmtQtd(M.numero(it.quantidade)), op: ROTULO[it.operacao] || it.operacao, cod: it.codigo, nome: nomeNaTela(it) }));
+      const valor = (p) => { const v = M.totaisPonto(p).valor; return v ? M.fmtMoeda(v) : ""; };
+      for (const p of postes(o)) if (p.croqui) info[p.id] = { titulo: p.nome, valor: valor(p), itens: itens(p), obs: p.obs || "", fotos: p.fotos.length };
+      for (const v of o.pontos.filter((p) => p.vao)) info[v.id] = { titulo: `Vão ${pontaDoVao(v, "de")}–${pontaDoVao(v, "para")}${medidasVao(v) ? " · " + medidasVao(v) : ""}`, valor: valor(v), itens: itens(v), obs: v.obs || "", fotos: v.fotos.length };
+      for (const n of o.anotacoes?.notas || []) info[`nota:${n.id}`] = { titulo: "📝 Anotação", obs: n.texto, nota: true };
+      const inicio = Math.max(0, folhas.findIndex((f) => f.lista.length));
+      const dados = {
+        id: o.id, em: proj.em || "", nome: proj.nome || "", tipo: proj.tipo, total: M.fmtMoeda(M.totaisObra(o).valor),
+        baixado: new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }), inicio, folhas, info,
+      };
+      const texto = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url); return r.text(); };
+      const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+      const [css, jsCroqui, jsArquivo, pdfjs, worker, b64] = await Promise.all([
+        texto("app.css"), texto("croqui.js"), texto("croqui-arquivo.js"),
+        texto(PDFJS + "pdf.min.js").catch(() => null), texto(PDFJS + "pdf.worker.min.js").catch(() => null),
+        new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => falha(r.error); r.readAsDataURL(proj.blob); }),
+      ]);
+      // texto dentro de <script>: "</script" e "<!--" quebrariam a página
+      const seguro = (t) => t.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+      const marcados = postes(o).filter((p) => p.croqui).length;
+      const pagina = `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Croqui obra ${esc(o.numero)}</title>
+<style>${css}</style>
+<style>
+.arq-itens { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.arq-itens li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: baseline; font-size: 14px; }
+.arq-itens li b { text-align: right; }
+.arq-itens small { color: var(--suave); }
+.arq-barra { grid-template-columns: 1fr auto; }
+</style>
+</head>
+<body>
+<div class="pagina-croqui">
+  <header class="cq-topo"><span></span>
+    <div class="cq-titulo"><b>Obra ${esc(o.numero)}</b><small>${esc([o.municipio, `${marcados} ${marcados === 1 ? "ponto" : "pontos"} no croqui`].filter(Boolean).join(" · "))}</small></div>
+    <span></span></header>
+  <div class="cq-area" id="cq-area">
+    <div class="cq-folhas" id="cq-folhas" hidden></div>
+    <div class="cq-controles">
+      <button type="button" data-acao="zoom" data-f="1.6" aria-label="Aproximar">+</button>
+      <button type="button" data-acao="zoom" data-f="0.625" aria-label="Afastar">−</button>
+      <button type="button" data-acao="ajustar" aria-label="Folha inteira" title="Folha inteira"><svg class="cq-icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <button type="button" class="cq-girar" data-acao="girar" aria-label="Girar o croqui" title="Girar o croqui"><svg class="cq-icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"/></svg></button>
+    </div>
+  </div>
+  <div id="cq-baixo"></div>
+</div>
+<script type="application/json" id="cq-dados">${JSON.stringify(dados).replace(/</g, "\\u003c")}</script>
+<script type="text/plain" id="cq-projeto">${b64}</script>
+${worker ? `<script type="text/plain" id="cq-pdfjs-worker">${seguro(worker)}</script>` : ""}
+${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js"></script>`}
+<script>${seguro(jsCroqui)}</script>
+<script>${seguro(jsArquivo)}</script>
+</body>
+</html>`;
+      baixar(new Blob([pagina], { type: "text/html" }), `CROQUI OBRA ${o.numero}.html`);
+      avisar(`Croqui baixado. Abra o arquivo no navegador: dá zoom como no app${pdfjs && worker ? "" : " (na 1ª vez precisa de internet)"}.`, "ok", 7000);
     } catch (e) {
       console.error(e);
       avisar(e.message || "Não deu para montar o croqui.", "erro");
