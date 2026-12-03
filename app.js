@@ -3869,8 +3869,12 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       const o = { ...escolhida, pontos: escolhida.pontos.filter((p) => !repetidos.has(p.id) && (p.itens.length || p.fotos.length || (p.obs || "").trim())) };
       if (tipo === "pdf") {
         // fotos que estão só no banco: baixa antes de montar o PDF
+        // 4 de cada vez (uma por uma, a obra com 240 fotos demorava)
         let faltando = 0;
-        for (const id of o.pontos.flatMap((p) => p.fotos)) if (!(await fotoLocal(o, id))) faltando++;
+        const fila = o.pontos.flatMap((p) => p.fotos);
+        await Promise.all(Array.from({ length: 4 }, async () => {
+          while (fila.length) if (!(await fotoLocal(o, fila.shift()).catch(() => null))) faltando++;
+        }));
         if (faltando) avisar(`${plural(faltando, "foto não pôde ser baixada", "fotos não puderam ser baixadas")}: o PDF sai sem elas.`, "erro");
       }
       const supervisor = deOutro(o) ? o.supervisor_nome || "" : estado.perfil?.nome || "";

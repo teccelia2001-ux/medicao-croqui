@@ -209,6 +209,96 @@
       img.src = dataUrl;
     });
   }
+  /** Foto do PDF no tamanho em que sai impressa (caixa larg x alt em mm, a 200 dpi): a foto
+   *  original (1600 px) ia inteira e o PDF de 80 pontos passava de 90 MB. Devolve os bytes do
+   *  JPEG e o tamanho em px; sem o navegador saber diminuir, vai a original. */
+  const DPI_FOTO = 200;
+  async function fotoParaPdf(blob, largMm, altMm) {
+    if (window.createImageBitmap) {
+      try {
+        const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        const w = bmp.width, h = bmp.height;
+        const k = Math.min(1, (largMm / 25.4) * DPI_FOTO / w, (altMm / 25.4) * DPI_FOTO / h);
+        if (k < 0.85) {
+          const cv = document.createElement("canvas");
+          cv.width = Math.max(1, Math.round(w * k));
+          cv.height = Math.max(1, Math.round(h * k));
+          const ctx = cv.getContext("2d");
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+          bmp.close?.();
+          const menor = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.82));
+          const r = { w: cv.width, h: cv.height };
+          cv.width = cv.height = 0;
+          if (menor) return { dados: new Uint8Array(await menor.arrayBuffer()), ...r };
+        } else {
+          bmp.close?.();
+          if (/jpe?g/i.test(blob.type)) return { dados: new Uint8Array(await blob.arrayBuffer()), w, h };
+        }
+      } catch (e) { /* vai a original */ }
+    }
+    const url = await blobParaDataUrl(blob);
+    return { dados: url, ...(await tamanhoImagem(url)) };
+  }
+  /** Diminuir as fotos em paralelo, fora da tela (Web Workers com OffscreenCanvas): na página
+   *  o navegador fazia uma por vez (~27 ms cada). Sem worker, fotoParaPdf na página. */
+  const CODIGO_REDUTOR = `onmessage = async (e) => {
+    const { id, blob, maxW, maxH } = e.data;
+    try {
+      const bm = await createImageBitmap(blob, { imageOrientation: "from-image" });
+      const k = Math.min(1, maxW / bm.width, maxH / bm.height);
+      if (k >= 0.85 && /jpe?g/i.test(blob.type)) { postMessage({ id, w: bm.width, h: bm.height, igual: true }); bm.close(); return; }
+      const w = Math.max(1, Math.round(bm.width * k)), h = Math.max(1, Math.round(bm.height * k));
+      const oc = new OffscreenCanvas(w, h), c = oc.getContext("2d");
+      c.imageSmoothingQuality = "high";
+      c.drawImage(bm, 0, 0, w, h);
+      bm.close();
+      const buf = await (await oc.convertToBlob({ type: "image/jpeg", quality: 0.82 })).arrayBuffer();
+      postMessage({ id, w, h, buf }, [buf]);
+    } catch (err) { postMessage({ id, erro: String(err) }); }
+  };`;
+  function redutorDeFotos() {
+    if (!window.Worker || !window.OffscreenCanvas) return null;
+    let url;
+    try { url = URL.createObjectURL(new Blob([CODIGO_REDUTOR], { type: "text/javascript" })); } catch (e) { return null; }
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    const todos = [], livres = [], fila = [];
+    let quebrou = false, fechado = false;
+    const proxima = () => {
+      if (quebrou) { while (fila.length) fila.shift().ok({ erro: "sem worker" }); return; }
+      while (livres.length && fila.length) { const w = livres.pop(), t = fila.shift(); w.atual = t; w.postMessage(t.msg); }
+    };
+    for (let i = 0; i < n; i++) {
+      let w;
+      try { w = new Worker(url); } catch (e) { break; }
+      w.onmessage = (e) => { const t = w.atual; w.atual = null; livres.push(w); proxima(); t?.ok(e.data); };
+      // worker quebrado: o que estava com ele e o que falta vão pela página
+      w.onerror = () => { quebrou = true; const t = w.atual; w.atual = null; t?.ok({ erro: "worker" }); proxima(); };
+      todos.push(w);
+      livres.push(w);
+    }
+    if (!livres.length) return null;
+    let seq = 0;
+    return {
+      async reduzir(blob, largMm, altMm) {
+        if (fechado) return null;
+        if (quebrou) return fotoParaPdf(blob, largMm, altMm);
+        const id = ++seq;
+        const r = await new Promise((ok) => { fila.push({ id, ok, msg: { id, blob, maxW: (largMm / 25.4) * DPI_FOTO, maxH: (altMm / 25.4) * DPI_FOTO } }); proxima(); });
+        if (fechado) return null;
+        if (r.erro) return fotoParaPdf(blob, largMm, altMm);
+        if (r.igual) return { dados: new Uint8Array(await blob.arrayBuffer()), w: r.w, h: r.h };
+        return { dados: new Uint8Array(r.buf), w: r.w, h: r.h };
+      },
+      // fim do PDF (ou erro no meio): solta os workers e quem ainda esperava
+      fechar() {
+        fechado = true;
+        for (const w of todos) { w.terminate(); w.atual?.ok({ erro: "fechado" }); w.atual = null; }
+        while (fila.length) fila.shift().ok({ erro: "fechado" });
+        URL.revokeObjectURL(url);
+      },
+    };
+  }
   function esperarBiblioteca(teste, nome) {
     return new Promise((ok, falha) => {
       let n = 0;
@@ -590,6 +680,29 @@
       y += t.length * 3.5 + 1;
     }
 
+    // fotos preparadas antes (4 de cada vez, na ordem em que entram), no tamanho da maior caixa
+    // (L x 120 mm): uma por uma, diminuir 240 fotos levava uns 6 s a mais
+    const fotosProntas = new Map();
+    const redutor = comFotos ? redutorDeFotos() : null;
+    if (comFotos) {
+      const fila = pontos.flatMap((p) => p.fotos);
+      const espera = new Map(fila.map((id) => { let ok; const pr = new Promise((r) => (ok = r)); return [id, { pr, ok }]; }));
+      for (const [id, e] of espera) fotosProntas.set(id, e.pr);
+      const trabalhar = async () => {
+        while (fila.length) {
+          const id = fila.shift();
+          try {
+            const foto = await Banco.obterFoto(id);
+            espera.get(id).ok(foto ? { foto, ...(await (redutor ? redutor.reduzir(foto.blob, L, 120) : fotoParaPdf(foto.blob, L, 120))) } : null);
+          } catch (e) {
+            espera.get(id).ok(null);
+          }
+        }
+      };
+      for (let n = 0; n < 6; n++) trabalhar();
+    }
+    try {
+
     for (const [ip, p] of pontos.entries()) {
       const tp = totaisPonto(p);
       if (comFotos && ip > 0) {
@@ -662,30 +775,51 @@
       }
 
       if (comFotos && p.fotos.length) {
-        // grade que cabe na folha do ponto: 1 foto grande, 2 colunas, e mais colunas se forem muitas
-        const nf = p.fotos.length, GAP = 4, LEGENDA = 5;
-        const livre = alturaPag - PE - y - 1;
-        let cols = nf === 1 ? 1 : 2, largFoto = 0, altFoto = 0;
-        for (; ; cols++) {
-          const linhas = Math.ceil(nf / cols);
-          largFoto = (L - (cols - 1) * GAP) / cols;
-          altFoto = Math.min(largFoto * 4 / 3, 120, (livre - linhas * LEGENDA) / linhas);
-          if (altFoto >= 40 || cols >= 4) break;
-        }
-        if (altFoto < 40) altFoto = Math.min(largFoto * 4 / 3, 60); // muitas fotos: continua em outra folha do mesmo ponto
-        for (let k = 0; k < nf; k += cols) {
-          if (novaPagina(altFoto + LEGENDA + 1)) tituloFolha(`${p.nome} (continuação) · OBRA Nº ${numeroObra(obra)}`);
-          for (let j = 0; j < cols && k + j < nf; j++) {
-            const foto = await Banco.obterFoto(p.fotos[k + j]);
-            if (!foto) continue;
-            const url = await blobParaDataUrl(foto.blob);
-            const { w, h } = await tamanhoImagem(url);
+        // grade que cabe na folha: 1 foto grande, 2 colunas, e mais colunas se forem muitas. O que
+        // não cabe na folha do ponto vai para a folha seguinte em tamanho grande (pedido 03/12/2026:
+        // antes a continuação saía com as fotos pequenas, em 4 colunas, e a folha quase vazia)
+        const nf = p.fotos.length, GAP = 4, LEGENDA = 5, MIN = 40, MAX = 120;
+        // na folha de continuação as fotos ficam grandes: até 4 em 2 colunas, mais que isso 9 por
+        // folha em 3 colunas (nunca 4 colunas pequenas)
+        const grade = (n, livre, cont) => {
+          const min = cont ? 80 : MIN;
+          // todas na folha: as colunas que deixam as fotos maiores
+          let melhor = null;
+          for (let cols = n === 1 ? 1 : 2; cols <= 4; cols++) {
+            const linhas = Math.ceil(n / cols), larg = (L - (cols - 1) * GAP) / cols;
+            const alt = Math.min(larg * 4 / 3, MAX, (livre - linhas * LEGENDA) / linhas);
+            if (alt >= min && (!melhor || alt > melhor.alt + 0.01)) melhor = { cols, larg, alt, n };
+          }
+          if (melhor) return melhor;
+          // não cabem todas: as linhas de fotos grandes que cabem aqui (o resto vai para a próxima)
+          const cols = cont && n > 4 ? 3 : 2;
+          const larg = (L - (cols - 1) * GAP) / cols, cheia = Math.min(larg * 4 / 3, MAX);
+          const linhas = Math.max(1, Math.floor((livre + 0.01) / (cheia + LEGENDA)));
+          const alt = Math.min(cheia, (livre - linhas * LEGENDA) / linhas);
+          return alt >= MIN ? { cols, larg, alt, n: Math.min(n, linhas * cols) } : null;
+        };
+        let cont = false;
+        for (let k0 = 0; k0 < nf;) {
+          const g = grade(nf - k0, alturaPag - PE - y - 1, cont);
+          if (!g) {
+            doc.addPage("a4", "portrait");
+            y = TOPO;
+            tituloFolha(`${p.nome} (continuação) · OBRA Nº ${numeroObra(obra)}`);
+            cont = true;
+            continue;
+          }
+          const { cols, larg: largFoto, alt: altFoto } = g;
+          for (let k = k0; k < k0 + g.n; k += cols) {
+          for (let j = 0; j < cols && k + j < k0 + g.n; j++) {
+            const pronta = await fotosProntas.get(p.fotos[k + j]);
+            if (!pronta) continue;
+            const { foto, dados, w, h } = pronta;
             const esc = Math.min(largFoto / w, altFoto / h);
             const fw = w * esc, fh = h * esc;
             const x0 = M + j * (largFoto + GAP);
             doc.setDrawColor(200, 200, 200);
             doc.rect(x0, y, largFoto, altFoto);
-            doc.addImage(url, "JPEG", x0 + (largFoto - fw) / 2, y + (altFoto - fh) / 2, fw, fh, foto.id);
+            doc.addImage(dados, "JPEG", x0 + (largFoto - fw) / 2, y + (altFoto - fh) / 2, fw, fh, `${foto.id}|${w}`);
             doc.setFontSize(7);
             doc.setTextColor(90, 90, 90);
             doc.text(`${p.nome} · foto ${k + j + 1} · ${fmtHora(foto.criada_em)}`, x0, y + altFoto + 3);
@@ -693,9 +827,14 @@
             doc.setFontSize(8);
           }
           y += altFoto + LEGENDA;
+          }
+          k0 += g.n;
         }
       }
       y += 3;
+    }
+    } finally {
+      redutor?.fechar();
     }
 
     // rodapé em todas as folhas

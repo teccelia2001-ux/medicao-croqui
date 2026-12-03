@@ -1199,7 +1199,10 @@
    *  e `proporcao` largura/altura do pedaço. `marcas`: [{ tipo: "ponto"|"vao"|"nota", nome,
    *  x, y, cor, destaque }]; `linhas`: vãos [{ x1, y1, x2, y2, solta, cor }]; `tracos`:
    *  rascunho [[[x, y]...]] (tudo em fração da folha). */
-  async function imagem(proj, { pag = 1, marcas = [], linhas = [], tracos = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false } = {}) {
+  // recortes do PDF da medição: a folha desenhada uma vez (até esta área) e cada recorte sai
+  // dela. Antes o pdf.js desenhava a folha inteira de novo para cada ponto (80 pontos: ~30 s)
+  const FUNDO_AREA = CELULAR ? 12e6 : 24e6;
+  async function imagem(proj, { pag = 1, marcas = [], linhas = [], tracos = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}) {
     const doc = await abrir(proj);
     giro = giroValido(giro);
     marcas = marcas.map((m) => ({ ...m, tipo: m.tipo || "ponto" }));
@@ -1228,8 +1231,28 @@
     cv.width = w;
     cv.height = h;
     const ctx = cv.getContext("2d");
-    // `calma`: desenha aos poucos, sem travar a tela (demora mais; para o que roda por trás)
-    await f.desenhar(ctx, escala, dx, dy, !calma).promise;
+    if (recorte && fundo) {
+      // `fundo` (um por folha e giro): a folha inteira desenhada na 1ª vez; o recorte é um pedaço dela
+      if (!fundo.cv) {
+        const ef = Math.min(escala, Math.sqrt(FUNDO_AREA / (f.W * f.H)));
+        const fc = document.createElement("canvas");
+        fc.width = Math.max(1, Math.round(f.W * ef));
+        fc.height = Math.max(1, Math.round(f.H * ef));
+        await f.desenhar(fc.getContext("2d"), ef, 0, 0, !calma).promise;
+        fundo.cv = fc;
+        fundo.escala = ef;
+      }
+      const fc = fundo.cv, kk = escala / fundo.escala;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = "high";
+      const sx0 = Math.max(0, dx / kk), sy0 = Math.max(0, dy / kk);
+      const sx1 = Math.min(fc.width, (dx + w) / kk), sy1 = Math.min(fc.height, (dy + h) / kk);
+      if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fc, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0 * kk - dx, sy0 * kk - dy, (sx1 - sx0) * kk, (sy1 - sy0) * kk);
+    } else {
+      // `calma`: desenha aos poucos, sem travar a tela (demora mais; para o que roda por trás)
+      await f.desenhar(ctx, escala, dx, dy, !calma).promise;
+    }
     const X = (x) => x * f.W * escala - dx, Y = (y) => y * f.H * escala - dy;
     const r = Math.max(6, Math.round(Math.max(w, h) / (recorte ? 100 : 130)));
     const k = r / 11;
@@ -1358,15 +1381,24 @@
     for (const pag of pags) geral.push({ pag, total, ...(await imagem(proj, { pag, ...camadaDa(pag), giro: giroDe(pag) })) });
     const porPonto = new Map();
     if (recortes) {
-      for (const p of pontos) {
-        const pag = p.croqui.pag || 1;
-        porPonto.set(p.id, {
-          pag,
-          ...(await imagem(proj, {
-            pag, ...camadaDa(pag, p), px: 1500, giro: giroDe(pag),
-            recorte: { x: p.croqui.x, y: p.croqui.y, largura: 0.42, proporcao: PROPORCAO_RECORTE },
-          })),
-        });
+      // folha por folha: a folha é desenhada uma vez e solta antes da seguinte
+      const porPag = [...pontos].sort((a, b) => (a.croqui.pag || 1) - (b.croqui.pag || 1));
+      let fundo = null, pagFundo = null;
+      const soltar = () => { if (fundo?.cv) fundo.cv.width = fundo.cv.height = 0; fundo = null; };
+      try {
+        for (const p of porPag) {
+          const pag = p.croqui.pag || 1;
+          if (pag !== pagFundo) { soltar(); fundo = {}; pagFundo = pag; }
+          porPonto.set(p.id, {
+            pag,
+            ...(await imagem(proj, {
+              pag, ...camadaDa(pag, p), px: 1500, giro: giroDe(pag), fundo,
+              recorte: { x: p.croqui.x, y: p.croqui.y, largura: 0.42, proporcao: PROPORCAO_RECORTE },
+            })),
+          });
+        }
+      } finally {
+        soltar();
       }
     }
     return { geral, porPonto };
