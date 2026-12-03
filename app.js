@@ -1807,6 +1807,62 @@
     }
     return n;
   }
+  /** Ponto repetido (pedido 03/12/2026: o P3.1 da 0032601406 saía duas vezes na medição): o
+   *  mesmo nome com os mesmos serviços, e não são dois postes do croqui (no máximo um está no
+   *  croqui, ou os dois no mesmo lugar). Fica a versão final: a que está no croqui, com mais vãos,
+   *  a mais nova. Mesmo nome com serviços diferentes, ou em folhas diferentes (o P6 da folha 1
+   *  e o P6 da folha 3), são postes diferentes: ficam os dois.
+   *  Devolve Map(id que sai -> id que fica). */
+  function pontosRepetidos(o) {
+    const sai = new Map();
+    const assin = (p) => JSON.stringify(p.itens.map((i) => `${i.operacao}|${i.codigo}|${M.numero(i.quantidade)}`).sort());
+    const vaos = (id) => o.pontos.filter((v) => v.vao && (v.vao.de === id || v.vao.para === id)).length;
+    const grupos = new Map();
+    for (const p of M.pontosReais(o.pontos)) {
+      if (p.vao) continue;
+      const k = `${String(p.nome || "").trim().toUpperCase()}#${assin(p)}`;
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(p);
+    }
+    for (const lista of grupos.values()) {
+      if (lista.length < 2) continue;
+      const noCroqui = lista.filter((p) => p.croqui);
+      const mesmoLugar = noCroqui.every((p) => (p.croqui.pag || 1) === (noCroqui[0].croqui.pag || 1)
+        && Math.hypot(p.croqui.x - noCroqui[0].croqui.x, p.croqui.y - noCroqui[0].croqui.y) < 0.01);
+      if (!mesmoLugar) continue;
+      const nota = (p) => [p.croqui ? 1 : 0, vaos(p.id), String(p.dia || ""), o.pontos.indexOf(p)];
+      const melhor = lista.reduce((a, b) => {
+        const na = nota(a), nb = nota(b);
+        for (let i = 0; i < na.length; i++) if (na[i] !== nb[i]) return nb[i] > na[i] ? b : a;
+        return a;
+      });
+      for (const p of lista) if (p !== melhor) sai.set(p.id, melhor.id);
+    }
+    return sai;
+  }
+  /** tira da obra os pontos repetidos (ficam fora, não voltam pela cópia de outro aparelho);
+   *  vão preso ao que saiu passa para o que ficou. Devolve os nomes tirados. */
+  function tirarRepetidos(o) {
+    const sai = pontosRepetidos(o);
+    if (!sai.size) return [];
+    const porId = new Map(o.pontos.map((p) => [p.id, p]));
+    for (const [id, fica] of sai) {
+      const p = porId.get(id), q = porId.get(fica);
+      // o que só o repetido tinha passa para o que fica (as fotos, se o que fica não tem nenhuma)
+      if (!q.fotos.length && p.fotos.length) q.fotos = [...p.fotos];
+      if (!q.gps && p.gps) q.gps = p.gps;
+      if (!(q.obs || "").trim() && (p.obs || "").trim()) q.obs = p.obs;
+      for (const v of o.pontos) {
+        if (!v.vao) continue;
+        if (v.vao.de === id) v.vao.de = fica;
+        if (v.vao.para === id) v.vao.para = fica;
+      }
+    }
+    const nomes = o.pontos.filter((p) => sai.has(p.id)).map((p) => p.nome);
+    o.pontos = o.pontos.filter((p) => !sai.has(p.id));
+    marcarFora(o, [...sai.keys()]);
+    return nomes;
+  }
   /** Pontos vazios que a análise antiga (até a versão 45) criava sozinha: saem da obra. O que
    *  tem serviço, foto ou observação fica. */
   function tirarPontosAutomaticos(o) {
@@ -3808,7 +3864,9 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       // a medição é do que foi feito: os pontos achados no projeto e ainda sem nada lançado
       // (serviço, foto ou observação) ficam de fora da planilha, do PDF e do croqui do PDF
       const escolhida = obraDaMedicao(estado.obra);
-      const o = { ...escolhida, pontos: escolhida.pontos.filter((p) => p.itens.length || p.fotos.length || (p.obs || "").trim()) };
+      // ponto repetido (mesmo nome e mesmos serviços) sai uma vez só, a versão final
+      const repetidos = pontosRepetidos(escolhida);
+      const o = { ...escolhida, pontos: escolhida.pontos.filter((p) => !repetidos.has(p.id) && (p.itens.length || p.fotos.length || (p.obs || "").trim())) };
       if (tipo === "pdf") {
         // fotos que estão só no banco: baixa antes de montar o PDF
         let faltando = 0;
@@ -4100,7 +4158,12 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         }
         estado.obra = obra;
         estado.filtroPonto = ""; // obra nova, pesquisa limpa
-        if (!soLeitura(obra) && soltarPontasDeOutraFolha(obra)) await salvarAgora();
+        if (!soLeitura(obra)) {
+          const soltou = soltarPontasDeOutraFolha(obra);
+          const repetidos = tirarRepetidos(obra);
+          if (soltou || repetidos.length) await salvarAgora();
+          if (repetidos.length) avisar(`${repetidos.length === 1 ? `O ponto ${repetidos[0]} estava repetido` : `Os pontos ${repetidos.join(", ")} estavam repetidos`}: ficou só a versão final (a do croqui).`, "ok", 8000);
+        }
         // com o projeto anexado, a obra abre no croqui
         return irPara(obra.projeto ? "croqui" : "obra", { cqSel: null, cqPag: 1 });
       }
