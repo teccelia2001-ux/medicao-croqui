@@ -671,7 +671,7 @@ a.botao { text-decoration: none; }
 .chave-linha { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; font-weight: 600; }
 .chave-linha input { width: 22px; height: 22px; margin-top: 1px; accent-color: var(--vermelho); flex: none; }
 .chave-linha small { display: block; font-weight: 400; color: var(--suave); }
-.visor-acoes { grid-template-columns: 1fr 1fr !important; }
+.visor-acoes { grid-template-columns: repeat(3, 1fr) !important; }
 .visor-acoes > [data-acao="foto-galeria"] { grid-column: 1 / -1; }
 
 /* ---------------------------------------------------------------- câmera do app */

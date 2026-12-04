@@ -3219,6 +3219,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       </div>
       <div class="visor-acoes">
         <button type="button" class="botao" data-acao="foto-galeria">💾 Salvar na galeria</button>
+        ${soLeitura(estado.obra) ? "<span></span>" : `<button type="button" class="botao botao-claro" data-acao="girar-foto" ${estado.girandoFoto ? "disabled" : ""}>${estado.girandoFoto ? "Girando…" : "↻ Girar foto"}</button>`}
         ${soLeitura(estado.obra) ? "<span></span>" : `<button type="button" class="botao botao-perigo" data-acao="excluir-foto">Excluir foto</button>`}
         <button type="button" class="botao botao-claro" data-acao="fechar-foto">Fechar</button>
       </div>
@@ -3476,6 +3477,70 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
     }
     if (estado.obra?.id === o.id && !estado.escolhido && !document.activeElement?.matches?.("input, textarea")) render();
     avisar(n > 1 ? `Nome e UTM atualizados em ${n} fotos.` : "Nome e UTM atualizados na foto.");
+  }
+
+  /** Linha onde começa a faixa preta da foto (px de cima). Lida na margem esquerda da faixa (lá
+   *  não tem letra: é preto puro), de baixo para cima; se a leitura não bate com a conta do
+   *  carimbo (foto escura em cima da faixa, por exemplo), vale a conta. */
+  function topoDaFaixa(img, w, h, nLinhas) {
+    const fs = Math.max(14, Math.round(Math.min(w, h) * 0.032));
+    const conta = Math.max(0, Math.floor(h - (fs * 1.35 * nLinhas + fs * 0.6)) - 1);
+    try {
+      const tira = Math.max(2, Math.floor(fs * 0.35)), de = Math.floor(h * 0.6);
+      const cv = document.createElement("canvas");
+      cv.width = tira;
+      cv.height = h - de;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, de, tira, h - de, 0, 0, tira, h - de);
+      const d = ctx.getImageData(0, 0, tira, h - de).data;
+      let y = h - de - 1;
+      for (; y >= 0; y--) {
+        let escuro = 0;
+        for (let x = 0; x < tira; x++) { const i = (y * tira + x) * 4; if (d[i] + d[i + 1] + d[i + 2] < 90) escuro++; }
+        if (escuro < tira * 0.8) break;
+      }
+      const lido = de + y + 1, faixa = h - lido, esperada = h - conta;
+      if (faixa >= esperada * 0.6 && faixa <= esperada * 1.6) return lido;
+    } catch (e) { /* vale a conta */ }
+    return conta;
+  }
+  /** Gira a foto 90° no sentido do relógio (pedido 04/12/2026) e grava a foto girada: na tela, no
+   *  PDF da medição, na galeria e no banco ela fica como foi deixada. A faixa (obra, ponto, data,
+   *  UTM) continua embaixo e de pé: sai a antiga, o desenho gira e a faixa é escrita de novo. */
+  async function girarFoto(o, p, id) {
+    const f = await fotoLocal(o, id);
+    if (!f?.blob) return avisar("A foto ainda não está neste celular.", "erro");
+    const img = await abrirImagem(f.blob);
+    const w = img.width, h = img.height;
+    const linhas = linhasCarimbo(o, { ...p, gps: p.gps || f.gps || null }, new Date(f.criada_em || Date.now()));
+    const topo = topoDaFaixa(img, w, h, linhas.length);
+    // o desenho (sem a faixa) deitado: largura = altura do desenho; embaixo, o lugar da faixa nova
+    let alt = 0;
+    for (let k = 0; k < 3; k++) {
+      const fs = Math.max(14, Math.round(Math.min(topo, w + alt) * 0.032));
+      alt = Math.ceil(fs * 1.35 * linhas.length + fs * 0.6) + 2;
+    }
+    const cv = document.createElement("canvas");
+    cv.width = topo;
+    cv.height = w + alt;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.save();
+    ctx.translate(topo, 0);
+    ctx.rotate(Math.PI / 2); // (x, y) da foto vai para (topo - y, x): o alto da foto fica à direita
+    ctx.drawImage(img, 0, 0, w, topo, 0, 0, w, topo);
+    ctx.restore();
+    if (img.close) img.close();
+    const pronta = await carimbarCanvas(cv, 0.85, linhas);
+    cv.width = cv.height = 0;
+    // sobe de novo ao banco por cima da antiga; quem tem a antiga guardada baixa a girada
+    Object.assign(f, pronta, { gps: p.gps || f.gps || null, faixa_em: new Date().toISOString(), enviada: false });
+    await Banco.salvarFoto(f);
+    const antiga = estado.miniaturas.get(id);
+    estado.miniaturas.set(id, URL.createObjectURL(f.blob));
+    if (antiga) setTimeout(() => URL.revokeObjectURL(antiga), 60000);
+    await salvarAgora();
   }
 
   /** câmera do próprio celular; a entrada fica fora da tela para não sumir quando a tela é redesenhada */
@@ -4442,6 +4507,19 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       }
 
       case "remontar-fotos": return remontarPelasFotos();
+      case "girar-foto": {
+        if (soLeitura(o) || estado.girandoFoto || !estado.foto) return;
+        estado.girandoFoto = true;
+        render();
+        try {
+          await girarFoto(o, ponto(), estado.foto.id);
+        } catch (e) {
+          console.error(e);
+          avisar("Não deu para girar a foto.", "erro");
+        }
+        estado.girandoFoto = false;
+        return render();
+      }
       case "excluir-foto": {
         if (soLeitura(o) || !confirm("Tirar esta foto do ponto? Ela sai da medição, mas continua guardada no celular e no banco.")) return;
         const p = ponto();
