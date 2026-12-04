@@ -4625,12 +4625,18 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       case "excluir-foto": {
         if (soLeitura(o) || !confirm("Tirar esta foto do ponto? Ela sai da medição, mas continua guardada no celular e no banco.")) return;
         const p = ponto();
+        const idx = Math.max(0, p.fotos.indexOf(estado.foto.id));
         p.fotos = p.fotos.filter((id) => id !== estado.foto.id);
         // anotada como tirada: não volta pela cópia do banco nem como "foto sem ponto"
         if (!(p.fotos_fora ||= []).includes(estado.foto.id)) p.fotos_fora.push(estado.foto.id);
-        estado.foto = null;
+        // continua no visor, na foto seguinte (pedido 04/12/2026: para excluir outras em seguida);
+        // fecha só quando o ponto fica sem foto
+        estado.foto = p.fotos.length ? { id: p.fotos[Math.min(idx, p.fotos.length - 1)] } : null;
         await salvarAgora();
-        return render();
+        if (estado.foto) carregarMiniaturas(p.fotos);
+        render();
+        avisar(p.fotos.length ? `Foto tirada do ponto. ${plural(p.fotos.length, "foto continua", "fotos continuam")}.` : "Foto tirada do ponto. O ponto ficou sem foto.", "ok", 3000);
+        return;
       }
       case "medicao": return irPara("medicao");
       case "med-folha":
