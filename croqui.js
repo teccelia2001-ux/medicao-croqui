@@ -734,9 +734,13 @@
     }
     /** liga o modo rascunho (`aoTerminar` recebe cada traço feito com o dedo) ou desliga (null).
      *  Um dedo desenha; dois dedos continuam movendo e aproximando o croqui. */
-    desenhar(aoTerminar) {
+    desenhar(aoTerminar, { aoMover = null, borracha = false } = {}) {
       this._desenho = aoTerminar || null;
+      // borracha: o traço do dedo vai saindo enquanto mexe (`aoMover`), para apagar na hora
+      this._aoMover = aoTerminar ? aoMover : null;
+      this._borracha = !!aoTerminar && borracha;
       this.el.classList.toggle("cq-desenhando", !!aoTerminar);
+      this.el.classList.toggle("cq-apagando", this._borracha);
     }
 
     /** pontos marcados nesta folha: [{ id, nome, x, y, classe }] */
@@ -959,9 +963,10 @@
           const r = rel(p);
           gesto = { tipo: "traco", pts: [this._naFolha(r.x, r.y)], ult: p };
           this._vivo = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-          this._vivo.setAttribute("class", "cq-traco cq-traco-vivo");
+          this._vivo.setAttribute("class", this._borracha ? "cq-traco cq-traco-borracha" : "cq-traco cq-traco-vivo");
           this._vivo.setAttribute("vector-effect", "non-scaling-stroke");
           this.camadaEl.appendChild(this._vivo);
+          this._aoMover?.(gesto.pts);
         } else if (dedos.size === 1) {
           toque = { ...p, t: Date.now(), alvo: e.target.closest(".cq-marca"), noNome: !!e.target.closest(".cq-marca span") };
           gesto = comecarArrasto(p);
@@ -981,6 +986,9 @@
           gesto.ult = p;
           const r = rel(p);
           gesto.pts.push(this._naFolha(r.x, r.y));
+          this._aoMover?.(gesto.pts);
+          // a camada pode ter sido redesenhada pela borracha: o traço vivo volta para cima
+          if (this._vivo && this._vivo.parentNode !== this.camadaEl) this.camadaEl.appendChild(this._vivo);
           this._vivo?.setAttribute("points", gesto.pts.map(([x, y]) => { const [u, v] = paraGirada(x, y, this.giro); return `${u * this.W},${v * this.H}`; }).join(" "));
         } else if (gesto?.tipo === "arrasto" && dedos.size === 1) {
           if (toque && Math.hypot(p.x - toque.x, p.y - toque.y) > 9) toque = null;
@@ -1010,7 +1018,7 @@
           toque = null;
           this._vivo?.remove();
           this._vivo = null;
-          if (pts.length >= 2 && e.type === "pointerup") this._desenho?.(pts);
+          if ((pts.length >= 2 || this._borracha) && e.type === "pointerup") this._desenho?.(pts);
           return;
         }
         if (dedos.size === 1) {

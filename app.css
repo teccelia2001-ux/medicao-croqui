@@ -1044,6 +1044,15 @@ body.com-croqui { overflow: hidden; overscroll-behavior: none; }
 .cq-traco { fill: none; stroke: #0026ff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .cq-traco-borda { stroke: #fff; stroke-width: 6.5; }
 .cq-traco-vivo { stroke-width: 4; }
+/* borracha: o caminho do dedo, largo e claro (o raio da borracha é 14 px) */
+.cq-traco-borracha { stroke: rgba(236, 72, 153, 0.35); stroke-width: 28; }
+.cq-visor.cq-apagando { cursor: cell; }
+.cq-dica-borracha { background: #be185d; }
+.cq-dica.cq-dica-rascunho { flex-wrap: wrap; justify-content: center; row-gap: 4px; border-radius: 18px; }
+.cq-ferramentas { display: inline-flex; border-radius: 999px; background: rgba(255, 255, 255, 0.18); padding: 2px; gap: 2px; }
+.cq-ferramentas button { border: 0; border-radius: 999px; background: transparent; color: #fff; font: inherit; font-size: 13px; font-weight: 700; padding: 3px 10px; cursor: pointer; }
+.cq-ferramentas button.ativo { background: #fff; color: #1d4ed8; }
+.cq-dica-borracha .cq-ferramentas button.ativo { color: #be185d; }
 .cq-visor.cq-desenhando { cursor: crosshair; }
 /* vão: losango no meio do vão e a metragem */
 .cq-vao { --cor: #7c3aed; }

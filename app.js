@@ -1681,12 +1681,101 @@
     if (a && b) acharLinhaDoVao(v);
   }
   const vaoEntre = (o, de, para) => (!de || !para ? null : o.pontos.find((p) => p.vao && ((p.vao.de === de && p.vao.para === para) || (p.vao.de === para && p.vao.para === de))));
+  /** ↶ Desfazer do rascunho: como estavam os traços antes de cada traço feito ou apagado */
+  let histRascunho = { obraId: null, pilha: [] };
+  function guardarRascunho(o) {
+    if (histRascunho.obraId !== o.id) histRascunho = { obraId: o.id, pilha: [] };
+    histRascunho.pilha.push(structuredClone(anotacoes(o).tracos));
+    if (histRascunho.pilha.length > 40) histRascunho.pilha.shift();
+  }
   function terminarTraco(pts) {
     const o = estado.obra;
     if (!o || soLeitura(o)) return;
+    if (estado.cqBorracha) return terminarBorracha();
+    guardarRascunho(o);
     anotacoes(o).tracos.push({ id: novoId(), pag: estado.cqPag, pts });
     salvarAgora();
     atualizarMarcas();
+  }
+  /* Borracha (pedido 04/12/2026): passar o dedo em cima do rascunho apaga só o pedaço tocado; o
+     traço é cortado ali e o que sobra continua. Apaga enquanto o dedo mexe. */
+  const RAIO_BORRACHA = 14; // px da tela
+  let borrachaFeita = 0; // pontos do dedo já usados no gesto atual (0 = gesto novo)
+  let borrachaGuardou = false; // o "antes" deste gesto já foi para o ↶ Desfazer
+  function moverBorracha(pts) {
+    const o = estado.obra;
+    if (!o || soLeitura(o) || !visor?.W || !pts.length) return;
+    // dedo novo (o gesto anterior pode ter virado movimento com dois dedos, sem terminar)
+    if (pts.length === 1 || pts.length < borrachaFeita) { borrachaFeita = 0; borrachaGuardou = false; }
+    // de onde parou até o último ponto do dedo (com o anterior, para pegar o pedaço entre eles)
+    const novos = pts.slice(Math.max(0, borrachaFeita - 1));
+    borrachaFeita = pts.length;
+    const antes = anotacoes(o).tracos;
+    if (apagarNoRascunho(o, novos)) {
+      if (!borrachaGuardou) {
+        if (histRascunho.obraId !== o.id) histRascunho = { obraId: o.id, pilha: [] };
+        histRascunho.pilha.push(structuredClone(antes));
+        if (histRascunho.pilha.length > 40) histRascunho.pilha.shift();
+        borrachaGuardou = true;
+      }
+      salvarDepois();
+      atualizarMarcas();
+    }
+  }
+  function terminarBorracha() {
+    if (borrachaGuardou) salvarAgora();
+    borrachaFeita = 0;
+    borrachaGuardou = false;
+    atualizarMarcas();
+  }
+  /** apaga dos traços desta folha o que fica a menos de RAIO_BORRACHA px da tela do caminho `dedo`
+   *  (frações da folha); true se apagou alguma coisa */
+  function apagarNoRascunho(o, dedo) {
+    const an = anotacoes(o), pag = estado.cqPag;
+    // medida da folha original na tela (o croqui pode estar girado)
+    const W = (visor.giro % 180 ? visor.H : visor.W) * visor.s, H = (visor.giro % 180 ? visor.W : visor.H) * visor.s;
+    if (!W || !H) return false;
+    const r = RAIO_BORRACHA, passo = r / 2;
+    const tela = (pts) => pts.map(([x, y]) => [x * W, y * H]);
+    /** pontos a no máximo `passo` px um do outro (o traço feito de longe tem pontos espaçados) */
+    const denso = (pts) => {
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        if (i) {
+          const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / passo);
+          for (let k = 1; k < n; k++) out.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+        }
+        out.push(pts[i]);
+      }
+      return out;
+    };
+    const caminho = denso(tela(dedo));
+    const x0 = Math.min(...caminho.map((p) => p[0])) - r, x1 = Math.max(...caminho.map((p) => p[0])) + r;
+    const y0 = Math.min(...caminho.map((p) => p[1])) - r, y1 = Math.max(...caminho.map((p) => p[1])) + r;
+    const perto = ([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && caminho.some(([cx, cy]) => (cx - x) ** 2 + (cy - y) ** 2 <= r * r);
+    const fr = ([x, y]) => [Math.round((x / W) * 1e5) / 1e5, Math.round((y / H) * 1e5) / 1e5];
+    let mudou = false;
+    const novos = [];
+    for (const t of an.tracos) {
+      if (t.pag !== pag) { novos.push(t); continue; }
+      const pts = tela(t.pts);
+      // longe do dedo: fica como está (sem mexer nos pontos)
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      if (Math.max(...xs) < x0 || Math.min(...xs) > x1 || Math.max(...ys) < y0 || Math.min(...ys) > y1) { novos.push(t); continue; }
+      const d = denso(pts);
+      if (!d.some(perto)) { novos.push(t); continue; }
+      mudou = true;
+      // corta: ficam os pedaços (com 2 pontos ou mais) longe do dedo
+      let atual = [];
+      const pedacos = [];
+      for (const p of d) {
+        if (perto(p)) { if (atual.length > 1) pedacos.push(atual); atual = []; } else atual.push(p);
+      }
+      if (atual.length > 1) pedacos.push(atual);
+      pedacos.forEach((pd, k) => novos.push({ id: k ? novoId() : t.id, pag, pts: pd.map(fr) }));
+    }
+    if (mudou) an.tracos = novos;
+    return mudou;
   }
 
   // ---------- análise geral do projeto
@@ -2090,7 +2179,9 @@
     const aj = estado.cqAjuste, vAj = aj && pontoPorId(aj.id), vn = estado.cqVaoNovo;
     const dica = vn ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no ${vn.pts.length ? `<b>fim</b> do vão (de ${esc(vn.pts[0].id ? nomeDoPoste(vn.pts[0].id) : "ponta livre")})` : "<b>início</b> do vão"}: no poste ou, fora dele, onde a linha vai</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : vAj ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no poste ${aj.pts.length ? `de fim (<b>${esc(pontaDoVao(vAj, "para"))}</b>)` : `de início (<b>${esc(pontaDoVao(vAj, "de"))}</b>)`}, na bolinha ou no lugar exato</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
-      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho"><span>✏️ Rascunho: desenhe com um dedo · dois dedos movem</span><button type="button" class="link" data-acao="cq-desfazer">↶ Desfazer</button><button type="button" class="link" data-acao="cq-rascunho">Pronto</button></div>`
+      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
+        <span class="cq-ferramentas" role="group" aria-label="Ferramenta"><button type="button" class="${estado.cqBorracha ? "" : "ativo"}" data-acao="cq-ferramenta" data-f="lapis" aria-pressed="${!estado.cqBorracha}">✏️ Lápis</button><button type="button" class="${estado.cqBorracha ? "ativo" : ""}" data-acao="cq-ferramenta" data-f="borracha" aria-pressed="${!!estado.cqBorracha}">🧽 Borracha</button></span>
+        <button type="button" class="link" data-acao="cq-desfazer">↶ Desfazer</button><button type="button" class="link" data-acao="cq-rascunho">Pronto</button></div>`
       : estado.cqMoverNota ? `<div class="cq-dica cq-dica-mover"><span>📝 Toque no croqui onde fica a <b>anotação</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : estado.cqNovo || sel || estado.cqNota ? "" : mover ? `<div class="cq-dica cq-dica-mover"><span>📌 Toque no croqui onde fica o <b>${esc(mover.nome)}</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : !o.projeto ? ""
@@ -2260,7 +2351,7 @@
     });
     visor.marcas(lista);
     visor.camada({ linhas, tracos });
-    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null);
+    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null, { aoMover: estado.cqBorracha ? moverBorracha : null, borracha: !!estado.cqBorracha });
     const n = estado.cqNovo;
     const aj = estado.cqAjuste; // ajustando o vão: o 1º poste tocado fica marcado
     const vn = estado.cqVaoNovo;
@@ -4401,12 +4492,23 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       }
       case "cq-rascunho": // liga e desliga o lápis
         estado.cqDesenho = !estado.cqDesenho;
+        estado.cqBorracha = false;
         estado.cqNovo = null;
         estado.cqSel = null;
         estado.cqNota = null;
         if (estado.cqDesenho) avisar("Rascunho ligado: desenhe com um dedo. Dois dedos movem o croqui.", "guardado");
         return render();
-      case "cq-desfazer": { // tira o último traço desta folha
+      case "cq-ferramenta": // lápis ou borracha
+        estado.cqBorracha = alvo.dataset.f === "borracha";
+        borrachaFeita = 0;
+        return render();
+      case "cq-desfazer": { // volta o último traço feito ou apagado; sem histórico, tira o último traço desta folha
+        if (histRascunho.obraId === o.id && histRascunho.pilha.length) {
+          anotacoes(o).tracos = histRascunho.pilha.pop();
+          salvarAgora();
+          atualizarMarcas();
+          return;
+        }
         const tr = anotacoes(o).tracos;
         for (let i = tr.length - 1; i >= 0; i--) {
           if (tr[i].pag === estado.cqPag) { tr.splice(i, 1); salvarAgora(); atualizarMarcas(); return; }
