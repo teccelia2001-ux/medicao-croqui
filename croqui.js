@@ -1210,7 +1210,45 @@
   // recortes do PDF da medição: a folha desenhada uma vez (até esta área) e cada recorte sai
   // dela. Antes o pdf.js desenhava a folha inteira de novo para cada ponto (80 pontos: ~30 s)
   const FUNDO_AREA = CELULAR ? 12e6 : 24e6;
-  async function imagem(proj, { pag = 1, marcas = [], linhas = [], tracos = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}) {
+  // Canvas perdido: com pouca memória ou o app em segundo plano, o navegador (Chrome do celular)
+  // descarta o desenho do canvas. Ele fica transparente e o JPEG sai todo preto, sem nem os
+  // pontos (folha 3 da 0032601245). Toda folha desenhada é conferida e, perdida, desenhada de novo
+  // (menor a cada vez, para caber na memória)
+  const FATORES = [1, 0.75, 0.55];
+  function quebrado(cv) {
+    try {
+      if (!cv.width || !cv.height || cv.getContext("2d").isContextLost?.()) return true;
+      const t = document.createElement("canvas");
+      t.width = t.height = 8;
+      const c = t.getContext("2d");
+      c.drawImage(cv, 0, 0, 8, 8);
+      const d = c.getImageData(0, 0, 8, 8).data;
+      t.width = t.height = 0;
+      // a folha é pintada de branco antes do projeto: um pixel transparente é desenho perdido
+      for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+      return false;
+    } catch (e) {
+      return true;
+    }
+  }
+  /** antes de tentar de novo: dá tempo de soltar memória e espera o app voltar para a tela */
+  async function respirar(tentativa, pag) {
+    console.warn(`croqui: folha ${pag} saiu vazia (canvas perdido), tentativa ${tentativa + 1}`);
+    if (tentativa + 1 >= FATORES.length) throw new Error(`Não deu para desenhar a folha ${pag} do croqui (o aparelho ficou sem memória). Feche outros apps, deixe o app na tela e tente de novo.`);
+    await new Promise((r) => setTimeout(r, 600));
+    while (document.hidden) await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+  }
+  async function imagem(proj, opcoes = {}) {
+    for (let t = 0; ; t++) {
+      const r = await imagemUmaVez(proj, opcoes, FATORES[t]);
+      if (r) return r;
+      const fundo = opcoes.fundo;
+      if (fundo?.cv) fundo.cv.width = fundo.cv.height = 0;
+      if (fundo) fundo.cv = null;
+      await respirar(t, opcoes.pag || 1);
+    }
+  }
+  async function imagemUmaVez(proj, { pag = 1, marcas = [], linhas = [], tracos = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}, fator = 1) {
     const doc = await abrir(proj);
     giro = giroValido(giro);
     marcas = marcas.map((m) => ({ ...m, tipo: m.tipo || "ponto" }));
@@ -1225,13 +1263,13 @@
     let escala, dx = 0, dy = 0, w, h;
     if (recorte) {
       const lw = recorte.largura * f.W;
-      w = px;
-      h = Math.round(px / recorte.proporcao);
+      w = Math.round(px * fator);
+      h = Math.round(w / recorte.proporcao);
       escala = w / lw;
       dx = recorte.x * f.W * escala - w / 2;
       dy = recorte.y * f.H * escala - h / 2;
     } else {
-      escala = Math.min(px / Math.max(f.W, f.H), Math.sqrt(IMAGEM_AREA / (f.W * f.H)));
+      escala = Math.min(px / Math.max(f.W, f.H), Math.sqrt(IMAGEM_AREA / (f.W * f.H))) * fator;
       w = Math.round(f.W * escala);
       h = Math.round(f.H * escala);
     }
@@ -1242,21 +1280,27 @@
     if (recorte && fundo) {
       // `fundo` (um por folha e giro): a folha inteira desenhada na 1ª vez; o recorte é um pedaço dela
       if (!fundo.cv) {
-        const ef = Math.min(escala, Math.sqrt(FUNDO_AREA / (f.W * f.H)));
+        const ef = Math.min(escala, Math.sqrt(FUNDO_AREA / (f.W * f.H)) * fator);
         const fc = document.createElement("canvas");
         fc.width = Math.max(1, Math.round(f.W * ef));
         fc.height = Math.max(1, Math.round(f.H * ef));
         await f.desenhar(fc.getContext("2d"), ef, 0, 0, !calma).promise;
+        if (quebrado(fc)) { fc.width = fc.height = 0; cv.width = cv.height = 0; return null; }
         fundo.cv = fc;
         fundo.escala = ef;
       }
       const fc = fundo.cv, kk = escala / fundo.escala;
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, w, h);
       ctx.imageSmoothingQuality = "high";
       const sx0 = Math.max(0, dx / kk), sy0 = Math.max(0, dy / kk);
       const sx1 = Math.min(fc.width, (dx + w) / kk), sy1 = Math.min(fc.height, (dy + h) / kk);
       if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fc, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0 * kk - dx, sy0 * kk - dy, (sx1 - sx0) * kk, (sy1 - sy0) * kk);
+      // o ponto (meio do recorte) está sempre dentro da folha: transparente ali é a folha perdida
+      if (!ctx.getImageData(Math.floor(w / 2), Math.floor(h / 2), 1, 1).data[3]) { cv.width = cv.height = 0; return null; }
+      // o branco por trás (fora da folha, nas beiradas)
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = "source-over";
     } else {
       // `calma`: desenha aos poucos, sem travar a tela (demora mais; para o que roda por trás)
       await f.desenhar(ctx, escala, dx, dy, !calma).promise;
@@ -1330,8 +1374,15 @@
       desenharSinal(ctx, p.m, p.x, p.y, r);
       desenharEtiqueta(ctx, p.m, p.e, p.x + p.lx, p.y + p.ly, r);
     }
-    if (canvas) return { cv, w, h };
-    return { url: cv.toDataURL("image/jpeg", 0.85), w, h };
+    if (canvas) {
+      if (quebrado(cv)) { cv.width = cv.height = 0; return null; }
+      return { cv, w, h };
+    }
+    const url = cv.toDataURL("image/jpeg", 0.85);
+    // conferido depois do JPEG: se perdeu antes ou durante, o JPEG é o preto
+    const ruim = url.length < 1000 || quebrado(cv);
+    cv.width = cv.height = 0; // solta a memória (antes ficava até o fim do PDF)
+    return ruim ? null : { url, w, h };
   }
 
   async function paginas(proj) {
@@ -1614,8 +1665,10 @@
     if (!window.jspdf?.jsPDF) throw new Error("A biblioteca do PDF não carregou. Abra o app com internet uma vez.");
     const { jsPDF } = window.jspdf;
     let pdf = null;
-    for (let [i, fl] of folhas.entries()) {
+    for (let [i, fl0] of folhas.entries()) {
       aoAndar(i, folhas.length);
+     for (let tentativa = 0; ; tentativa++) {
+      let fl = fl0;
       // folha girada como na tela: as posições guardadas (folha original) vão para a girada
       const g = giroValido(fl.giro), gi = (x, y) => paraGirada(x, y, g);
       const { cv, w, h } = await imagem(proj, { pag: fl.pag, marcas: fl.marcas || [], px: CELULAR ? 2400 : 3000, canvas: true, giro: g });
@@ -1709,10 +1762,14 @@
       }
       const k = 0.5, pw = w * k, ph = h * k, orient = w > h ? "landscape" : "portrait";
       const url = cv.toDataURL("image/jpeg", 0.88);
+      const ruim = url.length < 1000 || quebrado(cv); // canvas perdido no meio: o JPEG sai preto
       cv.width = cv.height = 0; // solta a memória antes da próxima folha
+      if (ruim) { await respirar(tentativa, fl.pag); continue; }
       if (!pdf) pdf = new jsPDF({ unit: "pt", format: [pw, ph], orientation: orient });
       else pdf.addPage([pw, ph], orient);
       pdf.addImage(url, "JPEG", 0, 0, pw, ph);
+      break;
+     }
     }
     aoAndar(folhas.length, folhas.length);
     return pdf.output("blob");
