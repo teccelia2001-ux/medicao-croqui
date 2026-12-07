@@ -28,6 +28,8 @@ const ARQUIVOS = [
   "icones/icon-192.png",
   "icones/icon-512.png",
   "icones/apple-touch-icon.png",
+  "icones/icon-maskable-192.png",
+  "icones/icon-maskable-512.png",
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js",
