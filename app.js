@@ -3329,7 +3329,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       <h2 class="secao secao-${s.op.toLowerCase()}"><span>${esc(s.titulo)}</span><span>${M.fmtMoeda(s.subtotal)}</span></h2>
       ${s.cats.map(([cat, itens]) => `<div class="cartao resumo-cat">
         <small class="cat">${esc(cat)}</small>
-        ${itens.map((i) => `<div class="resumo-linha"><b>${esc(i.cod)}</b><span>${esc(i.desc)}</span><span class="q">${M.fmtQtd(i.qtd)}</span><span class="v">${M.fmtMoeda(i.valor)}</span></div>`).join("")}
+        ${itens.map((i) => `<div class="resumo-linha"><b><button type="button" class="cod-buscar" data-acao="med-buscar" data-cod="${esc(i.cod)}" title="Ver os pontos com este serviço">${esc(i.cod)}</button></b><span>${esc(i.desc)}</span><span class="q">${M.fmtQtd(i.qtd)}</span><span class="v">${M.fmtMoeda(i.valor)}</span></div>`).join("")}
       </div>`).join("")}
     </section>`).join("");
     const arq = estado.arquivo;
@@ -3364,6 +3364,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         </div>` : ""}
       </section>
       </div><div class="medicao-col">
+      ${blocoBuscaServico(o)}
       <h2 class="titulo-resumo">Conferência</h2>
       ${resumo}
       </div></div>
@@ -3421,6 +3422,49 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
 
   /** nomes dos avisos da medição: cada um é um botão que leva direto ao ponto no projeto */
   const botoesIrAoPonto = (lista) => lista.map((p) => `<button type="button" class="ir-ponto" data-acao="ir-ao-ponto" data-id="${esc(p.id)}" title="${p.croqui ? "Ver no projeto" : "Abrir o ponto"}">${p.croqui ? "📍 " : ""}${esc(p.nome)}</button>`).join(" ");
+
+  // ---------- pontos por serviço: digita o código (ou parte do nome) e vê em quais pontos ele foi lançado
+  const textoBuscaMed = () => (estado.medBusca?.obraId === estado.obra?.id ? estado.medBusca.texto : "");
+  function blocoBuscaServico(o) {
+    return `<section class="cartao dados busca-servico">
+        <b>Pontos por serviço</b>
+        <label class="campo"><input id="med-busca" type="search" value="${esc(textoBuscaMed())}" placeholder="Código do serviço (ex.: 62261) ou nome" autocomplete="off" enterkeyhint="search"></label>
+        <div id="med-busca-res">${resultadoBuscaServico(o)}</div>
+      </section>`;
+  }
+  function resultadoBuscaServico(o) {
+    const q = normalizar(textoBuscaMed()).trim();
+    if (!q) return `<p class="sub">Digite o código e aparecem os pontos que tiveram o serviço, com a quantidade. Toque num código da conferência para ver os pontos dele.</p>`;
+    const termos = q.split(/\s+/);
+    const soNumero = /^\d+$/.test(q);
+    const servicos = new Map();
+    for (const p of o.pontos) {
+      for (const i of p.itens) {
+        const cod = String(i.codigo ?? "");
+        const ok = soNumero ? cod.startsWith(q) : termos.every((t) => normalizar(`${cod} ${i.descricao || ""}`).includes(t));
+        if (!ok) continue;
+        const k = `${cod}|${i.descricao}|${i.operacao}`;
+        if (!servicos.has(k)) servicos.set(k, { cod, desc: i.descricao || "", op: (i.operacao || "").toUpperCase(), qtd: 0, pontos: [] });
+        const sv = servicos.get(k);
+        sv.qtd += M.numero(i.quantidade);
+        sv.pontos.push({ p, qtd: M.numero(i.quantidade) });
+      }
+    }
+    if (!servicos.size) return `<p class="faixa faixa-guardado">Nenhum ponto${o.folha ? ` da ${esc(o.folha)}` : ""} tem serviço com ${soNumero ? "código começando em " : ""}“${esc(textoBuscaMed().trim())}”.</p>`;
+    // o código exato primeiro; depois por código
+    const lista = [...servicos.values()].sort((a, b) => (b.cod === q) - (a.cod === q) || a.cod.localeCompare(b.cod, "pt-BR", { numeric: true }) || a.op.localeCompare(b.op));
+    const MAX = 8;
+    const variasFolhas = !o.folha && totalFolhas(estado.obra) > 1;
+    const nomeDe = (p) => (p.geral ? "Serviços sem ponto" : p.nome);
+    return lista.slice(0, MAX).map((sv) => {
+      const pts = sv.pontos.sort((a, b) => (a.p.geral ? 1 : 0) - (b.p.geral ? 1 : 0) || nomeDe(a.p).localeCompare(nomeDe(b.p), "pt-BR", { numeric: true }));
+      return `<div class="busca-servico-item">
+        <div class="busca-servico-topo"><b>${esc(sv.cod)}</b><span>${esc(sv.desc)}</span>${sv.op ? `<i class="op op-${esc(sv.op.toLowerCase())}">${esc(ROTULO[sv.op] ?? sv.op)}</i>` : ""}</div>
+        <small class="sub">${plural(pts.length, "ponto", "pontos")} · total ${esc(M.fmtQtd(Math.round(sv.qtd * 10000) / 10000))}</small>
+        <div class="busca-servico-pontos">${pts.map(({ p, qtd }) => `<button type="button" class="ir-ponto" data-acao="ir-ao-ponto" data-id="${esc(p.id)}" title="${p.croqui ? "Ver no projeto" : "Abrir o ponto"}">${p.croqui ? "📍 " : ""}${esc(nomeDe(p))}${variasFolhas && p.croqui ? ` <small>(${esc(rotuloFolha(estado.obra, p.croqui.pag || 1).replace("FOLHA ", "F"))})</small>` : ""} <span class="q">× ${esc(M.fmtQtd(qtd))}</span></button>`).join("")}</div>
+      </div>`;
+    }).join("") + (lista.length > MAX ? `<p class="sub">Mais ${plural(lista.length - MAX, "serviço", "serviços")}: digite o código inteiro para achar.</p>` : "");
+  }
 
   const dataExec = (o) => {
     const dias = o.pontos.filter((p) => p.itens.length && p.dia).map((p) => p.dia).sort();
@@ -4282,6 +4326,12 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         estado.foto = { id: alvo.dataset.id };
         return render();
       }
+      case "med-buscar": { // código da conferência: os pontos dele na busca
+        estado.medBusca = { obraId: estado.obra?.id, texto: alvo.dataset.cod };
+        render();
+        document.querySelector(".busca-servico")?.scrollIntoView({ block: "start", behavior: "smooth" });
+        return;
+      }
       case "ir-ao-ponto": { // dos avisos da medição: o ponto no projeto (ou a tela dele, se não está no croqui)
         const p = pontoPorId(alvo.dataset.id);
         if (!p) return;
@@ -4688,6 +4738,11 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       const novo = document.getElementById("filtro-obra");
       novo.focus();
       novo.setSelectionRange(foco, foco);
+      return;
+    }
+    if (t.id === "med-busca") {
+      estado.medBusca = { obraId: estado.obra?.id, texto: t.value };
+      document.getElementById("med-busca-res").innerHTML = resultadoBuscaServico(obraDaMedicao(estado.obra));
       return;
     }
     if (t.id === "p-busca") {

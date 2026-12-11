@@ -1312,3 +1312,18 @@ body { max-width: 100vw; }
 .botoes-pasta { display: flex; flex-wrap: wrap; gap: 8px; }
 .botoes-pasta .botao { width: auto; }
 .link-voltar-pasta { align-self: flex-start; padding: 0; }
+
+/* medição: pontos por serviço */
+.cod-buscar { padding: 0; border: 0; background: none; color: var(--azul, #1d4ed8); font: inherit; font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.busca-servico .campo { margin: 8px 0 4px; }
+.busca-servico-item { padding: 10px 0 6px; border-top: 1px solid #f1f5f9; }
+.busca-servico-item:first-child { border-top: 0; }
+.busca-servico-topo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 14px; }
+.busca-servico-topo span { flex: 1 1 160px; }
+.busca-servico-topo .op { font-style: normal; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #e2e8f0; color: #334155; }
+.busca-servico-topo .op-instalar { background: #dcfce7; color: #166534; }
+.busca-servico-topo .op-retirar { background: #fee2e2; color: #991b1b; }
+.busca-servico-topo .op-executar { background: #e0e7ff; color: #3730a3; }
+.busca-servico-pontos { margin-top: 4px; }
+.busca-servico-pontos .ir-ponto small { font-weight: 400; }
+.busca-servico-pontos .ir-ponto .q { font-weight: 400; color: #78350f; }
