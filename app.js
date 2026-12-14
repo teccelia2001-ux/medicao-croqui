@@ -273,6 +273,7 @@
     // outro ponto (ou outra tela): a pesquisa dos serviços lançados começa limpa
     if (tela !== "ponto" || extra.pontoId !== estado.pontoId) estado.filtroItens = "";
     if (tela !== "croqui") { estado.cqNovo = null; estado.cqNota = null; estado.cqDesenho = false; estado.cqAjuste = null; estado.cqPainel = null; estado.cqVaoNovo = null; estado.cqMoverNota = null; if (!("cqMover" in extra)) estado.cqMover = null; }
+    if (tela !== "croqui" && tela !== "ponto") estado.voltarMedicao = null;
     Object.assign(estado, { tela, busca: "", escolhido: null, qtd: "", arquivo: null, fotoVolta: null }, extra);
     if (tela !== "obra-form") estado.projetoNovo = null;
     if (tela === "inicio") {
@@ -610,6 +611,9 @@
       if (window.scrollY !== pagina) window.scrollTo(0, pagina);
     }
     desenhada = { tela: estado.tela, ponto: estado.pontoId };
+    if (estado.voltarMedicao && estado.voltarMedicao.obraId === estado.obra?.id && (estado.tela === "croqui" || estado.tela === "ponto")) {
+      $app.insertAdjacentHTML("beforeend", `<button type="button" class="voltar-medicao" data-acao="voltar-medicao">‹ Voltar à medição</button>`);
+    }
     document.body.classList.toggle("com-croqui", estado.tela === "croqui");
     if (estado.tela === "croqui") { montarCroqui(); acimaDaBarra(); }
     if (estado.tela === "obra") conferirFotosSemPonto(estado.obra);
@@ -4344,8 +4348,19 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       case "ir-ao-ponto": { // dos avisos da medição: o ponto no projeto (ou a tela dele, se não está no croqui)
         const p = pontoPorId(alvo.dataset.id);
         if (!p) return;
-        if (p.croqui && estado.obra.projeto) return irPara("croqui", { cqSel: p.id, cqCentrar: p.id, cqPag: p.croqui.pag || 1 });
-        return irPara("ponto", { pontoId: p.id });
+        // botão "Voltar à medição" no croqui e no ponto: volta para o mesmo lugar da medição
+        const volta = { obraId: estado.obra.id, colunas: [...$app.querySelectorAll(ROLAM)].map((c) => c.scrollTop), pagina: window.scrollY };
+        if (p.croqui && estado.obra.projeto) return irPara("croqui", { cqSel: p.id, cqCentrar: p.id, cqPag: p.croqui.pag || 1, voltarMedicao: volta });
+        return irPara("ponto", { pontoId: p.id, voltarMedicao: volta });
+      }
+      case "voltar-medicao": {
+        const volta = estado.voltarMedicao;
+        await irPara("medicao");
+        if (volta) {
+          $app.querySelectorAll(ROLAM).forEach((c, i) => { if (volta.colunas[i]) c.scrollTop = volta.colunas[i]; });
+          window.scrollTo(0, volta.pagina || 0);
+        }
+        return;
       }
       case "ver-no-croqui": {
         const p = ponto();
