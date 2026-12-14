@@ -255,6 +255,14 @@
     }
   }
 
+  /** foto aberta pelo cartão do ponto no croqui: ao fechar, volta para lá com o cartão aberto */
+  function voltarDaFoto() {
+    const id = estado.fotoVolta;
+    estado.fotoVolta = null;
+    if (!id || estado.tela !== "ponto" || estado.pontoId !== id || !pontoPorId(id)?.croqui) return false;
+    irPara("croqui", { cqSel: id });
+    return true;
+  }
   async function irPara(tela, extra = {}) {
     const saindo = estado.tela === "ponto" ? ponto() : null;
     if (saindo?.geral && !saindo.itens.length && !saindo.fotos.length && !saindo.obs && (extra.pontoId !== saindo.id)) {
@@ -265,7 +273,7 @@
     // outro ponto (ou outra tela): a pesquisa dos serviços lançados começa limpa
     if (tela !== "ponto" || extra.pontoId !== estado.pontoId) estado.filtroItens = "";
     if (tela !== "croqui") { estado.cqNovo = null; estado.cqNota = null; estado.cqDesenho = false; estado.cqAjuste = null; estado.cqPainel = null; estado.cqVaoNovo = null; estado.cqMoverNota = null; if (!("cqMover" in extra)) estado.cqMover = null; }
-    Object.assign(estado, { tela, busca: "", escolhido: null, qtd: "", arquivo: null }, extra);
+    Object.assign(estado, { tela, busca: "", escolhido: null, qtd: "", arquivo: null, fotoVolta: null }, extra);
     if (tela !== "obra-form") estado.projetoNovo = null;
     if (tela === "inicio") {
       await recarregarLocais();
@@ -4324,6 +4332,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         if (!p) return;
         await irPara("ponto", { pontoId: p.id });
         estado.foto = { id: alvo.dataset.id };
+        estado.fotoVolta = p.id; // ao fechar a foto, volta para o croqui com o cartão do ponto
         return render();
       }
       case "med-buscar": { // código da conferência: os pontos dele na busca
@@ -4625,6 +4634,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         return render();
       case "fechar-foto":
         estado.foto = null;
+        if (voltarDaFoto()) return;
         return render();
       case "ordem-pontos":
         estado.ordemPontos = alvo.dataset.ordem === "decr" ? "decr" : "cresc";
@@ -4684,7 +4694,7 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         estado.foto = p.fotos.length ? { id: p.fotos[Math.min(idx, p.fotos.length - 1)] } : null;
         await salvarAgora();
         if (estado.foto) carregarMiniaturas(p.fotos);
-        render();
+        if (estado.foto || !voltarDaFoto()) render(); // sem foto: volta ao croqui, se veio de lá
         avisar(p.fotos.length ? `Foto tirada do ponto. ${plural(p.fotos.length, "foto continua", "fotos continuam")}.` : "Foto tirada do ponto. O ponto ficou sem foto.", "ok", 3000);
         return;
       }
