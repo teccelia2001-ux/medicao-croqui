@@ -1345,3 +1345,8 @@ body { max-width: 100vw; }
 .cq-visor.cq-postando { cursor: crosshair; }
 /* ícone da ferramenta: o quadrado com metade pintada (na cor do texto do botão) */
 .cq-poste-icone { display: inline-block; width: 0.85em; height: 0.85em; border: 0.12em solid currentColor; background: linear-gradient(90deg, currentColor 50%, transparent 50%); vertical-align: -0.1em; box-sizing: border-box; }
+/* seta do rascunho e o poste/seta escolhido (para mover, girar ou apagar) */
+.cq-seta-nova line { stroke: #0026ff; stroke-linecap: round; }
+.cq-seta-nova polygon { fill: #0026ff; }
+.cq-simbolo-sel { filter: drop-shadow(0 0 2px #f59e0b) drop-shadow(0 0 3px #f59e0b); }
+.cq-giro button { font-size: 16px; padding: 1px 10px; }

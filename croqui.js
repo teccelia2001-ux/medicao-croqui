@@ -21,6 +21,16 @@
   // o contorno e metade pintada, em azul (sem o círculo). LADO_POSTE: lado do quadrado em fração da
   // largura da folha (o tamanho do quadrado do projeto); BORDA_POSTE: espessura do contorno
   const LADO_POSTE = 0.009, BORDA_POSTE = 0.1;
+  // seta do rascunho (pedido 18/12/2026): em fração da largura da folha, como o poste (cresce com o zoom)
+  const SETA_LARG = 0.0018, SETA_PONTA = 0.014, SETA_ABERTA = 0.0065;
+  /** seta de (x1, y1) até a ponta (x2, y2), em px: o fim do cabo e os 3 cantos da ponta. `w0`: px
+   *  da largura da folha original */
+  function geometriaSeta(x1, y1, x2, y2, w0) {
+    const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
+    const p = Math.min(SETA_PONTA * w0, L * 0.6), a = Math.min(SETA_ABERTA * w0, p * 0.7);
+    const bx = x2 - ux * p, by = y2 - uy * p;
+    return { larg: SETA_LARG * w0, cabo: [bx + ux * p * 0.2, by + uy * p * 0.2], ponta: [[x2, y2], [bx - uy * a, by + ux * a], [bx + uy * a, by - ux * a]] };
+  }
   const ZOOM_MAX = 18; // vezes a folha inteira na tela
 
   const esc = (t) =>
@@ -734,12 +744,18 @@
       const W = this.W, H = this.H, n = (v) => Math.round(v * 100) / 100;
       const pts = (lista) => lista.map(([x, y]) => `${n(x * W)},${n(y * H)}`).join(" ");
       this.camadaEl.innerHTML = this._camada.linhas.map((l) => `<line x1="${n(l.x1 * W)}" y1="${n(l.y1 * H)}" x2="${n(l.x2 * W)}" y2="${n(l.y2 * H)}" class="${esc(l.classe || "")}" vector-effect="non-scaling-stroke"/>`).join("")
-        + [" cq-traco-borda", ""].map((b) => this._camada.tracos.filter((t) => t.forma !== "poste").map((t) => `<polyline points="${pts(t.pts)}" class="cq-traco ${esc(t.classe || "")}${b}" vector-effect="non-scaling-stroke"/>`).join("")).join("")
+        + [" cq-traco-borda", ""].map((b) => this._camada.tracos.filter((t) => !t.forma).map((t) => `<polyline points="${pts(t.pts)}" class="cq-traco ${esc(t.classe || "")}${b}" vector-effect="non-scaling-stroke"/>`).join("")).join("")
+        + this._camada.tracos.filter((t) => t.forma === "seta" && t.pts.length === 2).map((t) => {
+          const w0 = this.giro % 180 ? H : W, [[x1, y1], [x2, y2]] = t.pts;
+          const s = geometriaSeta(x1 * W, y1 * H, x2 * W, y2 * H, w0);
+          return `<g class="cq-seta-nova${t.sel ? " cq-simbolo-sel" : ""}"><line x1="${n(x1 * W)}" y1="${n(y1 * H)}" x2="${n(s.cabo[0])}" y2="${n(s.cabo[1])}" stroke-width="${n(s.larg)}"/>`
+            + `<polygon points="${s.ponta.map(([x, y]) => `${n(x)},${n(y)}`).join(" ")}"/></g>`;
+        }).join("")
         + this._camada.tracos.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => {
           // lado em fração da largura da folha original (girada de lado, a largura é a altura)
           const l = LADO_POSTE * (this.giro % 180 ? H : W), b = l * BORDA_POSTE, [x, y] = t.pts[0];
-          const x0 = x * W - l / 2, y0 = y * H - l / 2;
-          return `<g class="cq-poste-novo"><rect class="cq-poste-cheio" x="${n(x0)}" y="${n(y0)}" width="${n(l / 2)}" height="${n(l)}"/>`
+          const cx = x * W, cy = y * H, x0 = cx - l / 2, y0 = cy - l / 2, ang = ((t.ang || 0) + this.giro) % 360;
+          return `<g class="cq-poste-novo${t.sel ? " cq-simbolo-sel" : ""}"${ang ? ` transform="rotate(${ang} ${n(cx)} ${n(cy)})"` : ""}><rect class="cq-poste-cheio" x="${n(x0)}" y="${n(y0)}" width="${n(l / 2)}" height="${n(l)}"/>`
             + `<rect x="${n(x0 + b / 2)}" y="${n(y0 + b / 2)}" width="${n(l - b)}" height="${n(l - b)}" stroke-width="${n(b)}"/></g>`;
         }).join("");
     }
@@ -1262,7 +1278,7 @@
       await respirar(t, opcoes.pag || 1);
     }
   }
-  async function imagemUmaVez(proj, { pag = 1, marcas = [], linhas = [], tracos = [], postes = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}, fator = 1) {
+  async function imagemUmaVez(proj, { pag = 1, marcas = [], linhas = [], tracos = [], postes = [], setas = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}, fator = 1) {
     const doc = await abrir(proj);
     giro = giroValido(giro);
     marcas = marcas.map((m) => ({ ...m, tipo: m.tipo || "ponto" }));
@@ -1272,7 +1288,8 @@
       marcas = marcas.map((m) => { const [x, y] = gi(m.x, m.y); return { ...m, x, y }; });
       linhas = linhas.map((l) => { const [x1, y1] = gi(l.x1, l.y1), [x2, y2] = gi(l.x2, l.y2); return { ...l, x1, y1, x2, y2 }; });
       tracos = tracos.map((t) => t.map(([x, y]) => gi(x, y)));
-      postes = postes.map(([x, y]) => gi(x, y));
+      postes = postes.map((q) => { const [x, y] = gi(q.x, q.y); return { ...q, x, y }; });
+      setas = setas.map((t) => t.map(([x, y]) => gi(x, y)));
       if (recorte) { const [x, y] = gi(recorte.x, recorte.y); recorte = { ...recorte, x, y }; }
     }
     let escala, dx = 0, dy = 0, w, h;
@@ -1351,16 +1368,39 @@
       ctx.stroke();
     }
     ctx.restore();
+    // setas do rascunho, em azul
+    if (setas.length) {
+      const w0 = (giro % 180 ? f.H : f.W) * escala;
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle = COR_LAPIS;
+      ctx.lineCap = "round";
+      for (const [[x1, y1], [x2, y2]] of setas) {
+        const s = geometriaSeta(X(x1), Y(y1), X(x2), Y(y2), w0);
+        ctx.lineWidth = Math.max(2, s.larg);
+        ctx.beginPath();
+        ctx.moveTo(X(x1), Y(y1));
+        ctx.lineTo(...s.cabo);
+        ctx.stroke();
+        ctx.beginPath();
+        s.ponta.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     // postes de aditivo: o quadrado do poste do projeto (contorno e metade pintada), em azul
     if (postes.length) {
       const l = Math.max(7, LADO_POSTE * (giro % 180 ? f.H : f.W) * escala), b = Math.max(1.2, l * BORDA_POSTE);
       ctx.save();
       ctx.lineWidth = b;
       ctx.strokeStyle = ctx.fillStyle = COR_LAPIS;
-      for (const [x, y] of postes) {
-        const x0 = X(x) - l / 2, y0 = Y(y) - l / 2;
-        ctx.fillRect(x0, y0, l / 2, l);
-        ctx.strokeRect(x0 + b / 2, y0 + b / 2, l - b, l - b);
+      for (const q of postes) {
+        ctx.save();
+        ctx.translate(X(q.x), Y(q.y));
+        ctx.rotate((((q.ang || 0) + giro) * Math.PI) / 180);
+        ctx.fillRect(-l / 2, -l / 2, l / 2, l);
+        ctx.strokeRect(-l / 2 + b / 2, -l / 2 + b / 2, l - b, l - b);
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -1462,7 +1502,12 @@
         marcas.push({ tipo: "nota", nome: n.texto.length > 70 ? n.texto.slice(0, 67) + "…" : n.texto, x: n.x, y: n.y, cor: COR_NOTA });
       }
       const desta = (an.tracos || []).filter((t) => t.pag === pag);
-      return { marcas, linhas, tracos: desta.filter((t) => t.forma !== "poste").map((t) => t.pts), postes: desta.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => t.pts[0]) };
+      return {
+        marcas, linhas,
+        tracos: desta.filter((t) => !t.forma).map((t) => t.pts),
+        postes: desta.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => ({ x: t.pts[0][0], y: t.pts[0][1], ang: t.ang || 0 })),
+        setas: desta.filter((t) => t.forma === "seta" && t.pts.length === 2).map((t) => t.pts),
+      };
     };
     const geral = [];
     const giroDe = (pag) => giroValido(obra.projeto?.giros?.[pag]);

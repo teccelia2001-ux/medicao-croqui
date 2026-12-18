@@ -1432,7 +1432,8 @@
   const pontoPorId = (id) => estado.obra?.pontos.find((p) => p.id === id) || null;
   /** os postes da obra: os pontos de verdade, sem os vãos (que também são lançados na medição) */
   const postes = (o) => M.pontosReais(o.pontos).filter((p) => !p.vao);
-  /** anotações e rascunho do campo no croqui: { notas: [{ id, pag, x, y, texto }], tracos: [{ id, pag, pts, forma }] } (forma "poste": quadrado azul de aditivo, pts = [[x, y]]) */
+  /** anotações e rascunho do campo no croqui: { notas: [{ id, pag, x, y, texto }], tracos: [{ id, pag, pts, forma, ang }] }
+   *  (forma "poste": quadrado azul de aditivo, pts = [[x, y]], ang = giro em graus; "seta": pts = [começo, ponta]) */
   const anotacoes = (o) => {
     if (!o.anotacoes) o.anotacoes = { notas: [], tracos: [] };
     o.anotacoes.notas = o.anotacoes.notas || [];
@@ -1704,17 +1705,117 @@
     const o = estado.obra;
     if (!o || soLeitura(o)) return;
     if (estado.cqBorracha) return terminarBorracha();
-    if (estado.cqPoste) {
-      const [x, y] = pts[pts.length - 1];
-      if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
-      guardarRascunho(o);
-      anotacoes(o).tracos.push({ id: novoId(), pag: estado.cqPag, pts: [[Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]], forma: "poste" });
-      salvarAgora();
-      atualizarMarcas();
-      return;
-    }
+    if (estado.cqPoste || estado.cqSeta) return terminarSimbolo(o, pts);
     guardarRascunho(o);
     anotacoes(o).tracos.push({ id: novoId(), pag: estado.cqPag, pts });
+    salvarAgora();
+    atualizarMarcas();
+  }
+  /* Poste de aditivo e seta (pedidos 18/12/2026). Tocar põe o poste; a seta é o dedo arrastado do
+     começo até a ponta. Arrastar em cima de um que já existe move ele (na ponta da seta, só a ponta:
+     muda a direção); o tocado fica escolhido e os botões ↺ ↻ giram, 🗑 apaga. */
+  const RAIO_SIMBOLO = 22; // px da tela: até onde o dedo pega a seta ou o poste
+  let arrasto = null; // gesto em andamento: { n, ini, id, parte ("tudo" | 0 | 1), orig, antes, mexeu }
+  const arred5 = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1e5) / 1e5;
+  /** a folha original na tela, em px (o croqui pode estar girado) */
+  const folhaNaTela = () => ({ W: (visor.giro % 180 ? visor.H : visor.W) * visor.s, H: (visor.giro % 180 ? visor.W : visor.H) * visor.s });
+  const simboloEscolhido = (o) => anotacoes(o).tracos.find((t) => t.id === estado.cqSimbolo && t.pag === estado.cqPag && (t.forma === "poste" || t.forma === "seta"));
+  function simboloEm(o, [x, y]) {
+    const { W, H } = folhaNaTela();
+    if (!W || !H) return null;
+    const px = x * W, py = y * H;
+    let melhor = null;
+    const ver = (t, parte, d, lim) => { if (d <= lim && (!melhor || d < melhor.d)) melhor = { t, parte, d }; };
+    for (const t of anotacoes(o).tracos) {
+      if (t.pag !== estado.cqPag) continue;
+      if (t.forma === "poste" && t.pts[0]) ver(t, "tudo", Math.hypot(t.pts[0][0] * W - px, t.pts[0][1] * H - py), Croqui.LADO_POSTE * W * 0.71 + RAIO_SIMBOLO * 0.6);
+      else if (t.forma === "seta" && t.pts.length === 2) {
+        const [ax, ay] = [t.pts[0][0] * W, t.pts[0][1] * H], [bx, by] = [t.pts[1][0] * W, t.pts[1][1] * H];
+        const dB = Math.hypot(bx - px, by - py), dA = Math.hypot(ax - px, ay - py);
+        if (Math.min(dA, dB) <= RAIO_SIMBOLO) ver(t, dB <= dA ? 1 : 0, Math.min(dA, dB), RAIO_SIMBOLO);
+        else {
+          const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1, k = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L2));
+          ver(t, "tudo", Math.hypot(ax + k * (bx - ax) - px, ay + k * (by - ay) - py), RAIO_SIMBOLO * 0.7);
+        }
+      }
+    }
+    return melhor;
+  }
+  function moverSimbolo(pts) {
+    const o = estado.obra;
+    if (!o || soLeitura(o) || !visor?.W || !pts.length) return;
+    if (pts.length === 1 || !arrasto || pts.length < arrasto.n) {
+      // dedo novo: pegou um que já existe?
+      const achou = simboloEm(o, pts[0]);
+      arrasto = { n: pts.length, ini: pts[0], id: achou?.t.id || null, parte: achou?.parte, orig: achou ? structuredClone(achou.t.pts) : null, antes: achou ? structuredClone(anotacoes(o).tracos) : null, mexeu: false };
+      estado.cqSetaViva = null;
+      return;
+    }
+    arrasto.n = pts.length;
+    const [x, y] = pts[pts.length - 1], dx = x - arrasto.ini[0], dy = y - arrasto.ini[1];
+    const t = arrasto.id && anotacoes(o).tracos.find((q) => q.id === arrasto.id);
+    if (t) {
+      if (!arrasto.mexeu) {
+        const { W, H } = folhaNaTela();
+        if (Math.hypot(dx * W, dy * H) < 4) return; // tremida do toque: só escolhe
+        if (histRascunho.obraId !== o.id) histRascunho = { obraId: o.id, pilha: [] };
+        histRascunho.pilha.push(arrasto.antes);
+        if (histRascunho.pilha.length > 40) histRascunho.pilha.shift();
+        arrasto.mexeu = true;
+        estado.cqSimbolo = t.id;
+      }
+      t.pts = arrasto.orig.map((q, i) => (arrasto.parte === "tudo" || arrasto.parte === i ? [q[0] + dx, q[1] + dy] : q));
+      atualizarMarcas();
+    } else if (estado.cqSeta) {
+      estado.cqSetaViva = [arrasto.ini, [x, y]]; // a seta aparece enquanto o dedo arrasta
+      atualizarMarcas();
+    }
+  }
+  function terminarSimbolo(o, pts) {
+    const a = arrasto;
+    arrasto = null;
+    estado.cqSetaViva = null;
+    if (a?.id) {
+      const t = anotacoes(o).tracos.find((q) => q.id === a.id);
+      if (t && a.mexeu) { t.pts = t.pts.map(([x, y]) => [arred5(x), arred5(y)]); salvarAgora(); }
+      estado.cqSimbolo = a.id;
+      return render();
+    }
+    const [x, y] = pts[pts.length - 1];
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return atualizarMarcas();
+    if (estado.cqPoste) {
+      guardarRascunho(o);
+      const t = { id: novoId(), pag: estado.cqPag, pts: [[arred5(x), arred5(y)]], forma: "poste" };
+      anotacoes(o).tracos.push(t);
+      estado.cqSimbolo = t.id;
+      salvarAgora();
+      return render();
+    }
+    const [x0, y0] = pts[0], { W, H } = folhaNaTela();
+    if (Math.hypot((x - x0) * W, (y - y0) * H) < 24) {
+      atualizarMarcas();
+      return avisar("Arraste o dedo do começo até a ponta da seta.", "guardado", 2500);
+    }
+    guardarRascunho(o);
+    const t = { id: novoId(), pag: estado.cqPag, pts: [[arred5(x0), arred5(y0)], [arred5(x), arred5(y)]], forma: "seta" };
+    anotacoes(o).tracos.push(t);
+    estado.cqSimbolo = t.id;
+    salvarAgora();
+    render();
+  }
+  /** gira o escolhido `g` graus (no sentido do relógio): o poste no lugar, a seta em volta do meio */
+  function girarSimbolo(o, g) {
+    const t = simboloEscolhido(o);
+    if (!t) return;
+    guardarRascunho(o);
+    if (t.forma === "poste") t.ang = (((t.ang || 0) + g) % 360 + 360) % 360;
+    else {
+      // na proporção da folha (senão a seta entorta numa folha comprida)
+      const { W, H } = folhaNaTela(), k = H / W || 1, rad = (g * Math.PI) / 180;
+      const [[x1, y1], [x2, y2]] = t.pts, cx = (x1 + x2) / 2, cy = ((y1 + y2) / 2) * k;
+      const gira = ([x, y]) => { const u = x - cx, v = y * k - cy; return [arred5(cx + u * Math.cos(rad) - v * Math.sin(rad)), arred5((cy + u * Math.sin(rad) + v * Math.cos(rad)) / k)]; };
+      t.pts = t.pts.map(gira);
+    }
     salvarAgora();
     atualizarMarcas();
   }
@@ -1783,6 +1884,11 @@
       if (t.forma === "poste") {
         const [cx, cy] = tela(t.pts)[0] || [];
         if (caminho.some(([x, y]) => Math.abs(x - cx) <= meio && Math.abs(y - cy) <= meio)) mudou = true;
+        else novos.push(t);
+        continue;
+      }
+      if (t.forma === "seta") { // sai inteira quando o dedo passa nela
+        if (denso(tela(t.pts)).some(perto)) mudou = true;
         else novos.push(t);
         continue;
       }
@@ -2207,11 +2313,12 @@
     const aj = estado.cqAjuste, vAj = aj && pontoPorId(aj.id), vn = estado.cqVaoNovo;
     const dica = vn ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no ${vn.pts.length ? `<b>fim</b> do vão (de ${esc(vn.pts[0].id ? nomeDoPoste(vn.pts[0].id) : "ponta livre")})` : "<b>início</b> do vão"}: no poste ou, fora dele, onde a linha vai</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : vAj ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no poste ${aj.pts.length ? `de fim (<b>${esc(pontaDoVao(vAj, "para"))}</b>)` : `de início (<b>${esc(pontaDoVao(vAj, "de"))}</b>)`}, na bolinha ou no lugar exato</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
-      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : estado.cqPoste ? "<i class=\"cq-poste-icone\"></i> Poste de aditivo: toque onde fica o poste" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
-        <span class="cq-ferramentas" role="group" aria-label="Ferramenta">${[["lapis", "✏️ Lápis"], ["poste", `<i class="cq-poste-icone"></i> Poste`], ["borracha", "🧽 Borracha"]].map(([f, rot]) => {
-          const ativo = f === (estado.cqBorracha ? "borracha" : estado.cqPoste ? "poste" : "lapis");
+      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : estado.cqPoste ? "<i class=\"cq-poste-icone\"></i> Poste de aditivo: toque onde fica o poste · arraste um para mover" : estado.cqSeta ? "➜ Seta: arraste do começo até a ponta · arraste a seta (ou a ponta) para mover" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
+        <span class="cq-ferramentas" role="group" aria-label="Ferramenta">${[["lapis", "✏️ Lápis"], ["poste", `<i class="cq-poste-icone"></i> Poste`], ["seta", "➜ Seta"], ["borracha", "🧽 Borracha"]].map(([f, rot]) => {
+          const ativo = f === (estado.cqBorracha ? "borracha" : estado.cqPoste ? "poste" : estado.cqSeta ? "seta" : "lapis");
           return `<button type="button" class="${ativo ? "ativo" : ""}" data-acao="cq-ferramenta" data-f="${f}" aria-pressed="${ativo}"${f === "poste" ? ` title="Quadrado azul: poste de aditivo ou alteração"` : ""}>${rot}</button>`;
         }).join("")}</span>
+        ${(estado.cqPoste || estado.cqSeta) && simboloEscolhido(o) ? `<span class="cq-ferramentas cq-giro" role="group" aria-label="${simboloEscolhido(o).forma === "seta" ? "Seta escolhida" : "Poste escolhido"}"><button type="button" data-acao="cq-girar-simbolo" data-g="-15" aria-label="Girar para a esquerda" title="Girar 15° para a esquerda">↺</button><button type="button" data-acao="cq-girar-simbolo" data-g="15" aria-label="Girar para a direita" title="Girar 15° para a direita">↻</button><button type="button" data-acao="cq-apagar-simbolo" aria-label="Apagar" title="Apagar">🗑</button></span>` : ""}
         <button type="button" class="link" data-acao="cq-desfazer">↶ Desfazer</button><button type="button" class="link" data-acao="cq-rascunho">Pronto</button></div>`
       : estado.cqMoverNota ? `<div class="cq-dica cq-dica-mover"><span>📝 Toque no croqui onde fica a <b>anotação</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : estado.cqNovo || sel || estado.cqNota ? "" : mover ? `<div class="cq-dica cq-dica-mover"><span>📌 Toque no croqui onde fica o <b>${esc(mover.nome)}</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
@@ -2371,7 +2478,9 @@
       const t = n.texto.length > 70 ? n.texto.slice(0, 67) + "…" : n.texto;
       lista.push({ id: `nota:${n.id}`, nome: t, x: n.x, y: n.y, classe: `cq-nota${sel.nota === n.id ? " cq-nota-sel" : ""}${sel.moverNota === n.id ? " cq-movendo" : ""}` });
     }
-    return { lista, linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts, forma: t.forma })) };
+    const tracos = (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts, forma: t.forma, ang: t.ang, sel: !!t.forma && estado.cqDesenho && t.id === estado.cqSimbolo }));
+    if (estado.cqSetaViva && estado.cqDesenho) tracos.push({ pts: estado.cqSetaViva, forma: "seta" });
+    return { lista, linhas, tracos };
   }
 
   function atualizarMarcas() {
@@ -2382,7 +2491,7 @@
     });
     visor.marcas(lista);
     visor.camada({ linhas, tracos });
-    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null, { aoMover: estado.cqBorracha ? moverBorracha : null, borracha: !!estado.cqBorracha, toque: !!estado.cqPoste });
+    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null, { aoMover: estado.cqBorracha ? moverBorracha : estado.cqPoste || estado.cqSeta ? moverSimbolo : null, borracha: !!estado.cqBorracha, toque: !!(estado.cqPoste || estado.cqSeta) });
     const n = estado.cqNovo;
     const aj = estado.cqAjuste; // ajustando o vão: o 1º poste tocado fica marcado
     const vn = estado.cqVaoNovo;
@@ -4587,16 +4696,32 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
         estado.cqDesenho = !estado.cqDesenho;
         estado.cqBorracha = false;
         estado.cqPoste = false;
+        estado.cqSeta = false;
+        estado.cqSimbolo = null;
         estado.cqNovo = null;
         estado.cqSel = null;
         estado.cqNota = null;
         if (estado.cqDesenho) avisar("Rascunho ligado: desenhe com um dedo. Dois dedos movem o croqui.", "guardado");
         return render();
-      case "cq-ferramenta": // lápis, poste de aditivo ou borracha
+      case "cq-ferramenta": // lápis, poste de aditivo, seta ou borracha
         estado.cqBorracha = alvo.dataset.f === "borracha";
         estado.cqPoste = alvo.dataset.f === "poste";
+        estado.cqSeta = alvo.dataset.f === "seta";
+        if (!estado.cqPoste && !estado.cqSeta) estado.cqSimbolo = null;
         borrachaFeita = 0;
         return render();
+      case "cq-girar-simbolo":
+        girarSimbolo(o, Number(alvo.dataset.g) || 0);
+        return;
+      case "cq-apagar-simbolo": {
+        const t = simboloEscolhido(o);
+        if (!t) return;
+        guardarRascunho(o);
+        anotacoes(o).tracos = anotacoes(o).tracos.filter((q) => q !== t);
+        estado.cqSimbolo = null;
+        salvarAgora();
+        return render();
+      }
       case "cq-desfazer": { // volta o último traço feito ou apagado; sem histórico, tira o último traço desta folha
         if (histRascunho.obraId === o.id && histRascunho.pilha.length) {
           anotacoes(o).tracos = histRascunho.pilha.pop();
