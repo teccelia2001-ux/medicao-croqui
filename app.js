@@ -1432,7 +1432,7 @@
   const pontoPorId = (id) => estado.obra?.pontos.find((p) => p.id === id) || null;
   /** os postes da obra: os pontos de verdade, sem os vãos (que também são lançados na medição) */
   const postes = (o) => M.pontosReais(o.pontos).filter((p) => !p.vao);
-  /** anotações e rascunho do campo no croqui: { notas: [{ id, pag, x, y, texto }], tracos: [{ id, pag, pts }] } */
+  /** anotações e rascunho do campo no croqui: { notas: [{ id, pag, x, y, texto }], tracos: [{ id, pag, pts, forma }] } (forma "poste": quadrado azul de aditivo, pts = [[x, y]]) */
   const anotacoes = (o) => {
     if (!o.anotacoes) o.anotacoes = { notas: [], tracos: [] };
     o.anotacoes.notas = o.anotacoes.notas || [];
@@ -1704,6 +1704,15 @@
     const o = estado.obra;
     if (!o || soLeitura(o)) return;
     if (estado.cqBorracha) return terminarBorracha();
+    if (estado.cqPoste) {
+      const [x, y] = pts[pts.length - 1];
+      if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+      guardarRascunho(o);
+      anotacoes(o).tracos.push({ id: novoId(), pag: estado.cqPag, pts: [[Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]], forma: "poste" });
+      salvarAgora();
+      atualizarMarcas();
+      return;
+    }
     guardarRascunho(o);
     anotacoes(o).tracos.push({ id: novoId(), pag: estado.cqPag, pts });
     salvarAgora();
@@ -1768,8 +1777,15 @@
     const fr = ([x, y]) => [Math.round((x / W) * 1e5) / 1e5, Math.round((y / H) * 1e5) / 1e5];
     let mudou = false;
     const novos = [];
+    const meio = (Croqui.LADO_POSTE * W) / 2 + r; // poste de aditivo: o quadrado e a folga do dedo
     for (const t of an.tracos) {
       if (t.pag !== pag) { novos.push(t); continue; }
+      if (t.forma === "poste") {
+        const [cx, cy] = tela(t.pts)[0] || [];
+        if (caminho.some(([x, y]) => Math.abs(x - cx) <= meio && Math.abs(y - cy) <= meio)) mudou = true;
+        else novos.push(t);
+        continue;
+      }
       const pts = tela(t.pts);
       // longe do dedo: fica como está (sem mexer nos pontos)
       const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
@@ -2191,8 +2207,11 @@
     const aj = estado.cqAjuste, vAj = aj && pontoPorId(aj.id), vn = estado.cqVaoNovo;
     const dica = vn ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no ${vn.pts.length ? `<b>fim</b> do vão (de ${esc(vn.pts[0].id ? nomeDoPoste(vn.pts[0].id) : "ponta livre")})` : "<b>início</b> do vão"}: no poste ou, fora dele, onde a linha vai</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : vAj ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no poste ${aj.pts.length ? `de fim (<b>${esc(pontaDoVao(vAj, "para"))}</b>)` : `de início (<b>${esc(pontaDoVao(vAj, "de"))}</b>)`}, na bolinha ou no lugar exato</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
-      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
-        <span class="cq-ferramentas" role="group" aria-label="Ferramenta"><button type="button" class="${estado.cqBorracha ? "" : "ativo"}" data-acao="cq-ferramenta" data-f="lapis" aria-pressed="${!estado.cqBorracha}">✏️ Lápis</button><button type="button" class="${estado.cqBorracha ? "ativo" : ""}" data-acao="cq-ferramenta" data-f="borracha" aria-pressed="${!!estado.cqBorracha}">🧽 Borracha</button></span>
+      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : estado.cqPoste ? "<i class=\"cq-quadrado\"></i> Poste de aditivo: toque onde fica o poste" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
+        <span class="cq-ferramentas" role="group" aria-label="Ferramenta">${[["lapis", "✏️ Lápis"], ["poste", `<i class="cq-quadrado"></i> Poste`], ["borracha", "🧽 Borracha"]].map(([f, rot]) => {
+          const ativo = f === (estado.cqBorracha ? "borracha" : estado.cqPoste ? "poste" : "lapis");
+          return `<button type="button" class="${ativo ? "ativo" : ""}" data-acao="cq-ferramenta" data-f="${f}" aria-pressed="${ativo}"${f === "poste" ? ` title="Quadrado azul: poste de aditivo ou alteração"` : ""}>${rot}</button>`;
+        }).join("")}</span>
         <button type="button" class="link" data-acao="cq-desfazer">↶ Desfazer</button><button type="button" class="link" data-acao="cq-rascunho">Pronto</button></div>`
       : estado.cqMoverNota ? `<div class="cq-dica cq-dica-mover"><span>📝 Toque no croqui onde fica a <b>anotação</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : estado.cqNovo || sel || estado.cqNota ? "" : mover ? `<div class="cq-dica cq-dica-mover"><span>📌 Toque no croqui onde fica o <b>${esc(mover.nome)}</b></span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
@@ -2352,7 +2371,7 @@
       const t = n.texto.length > 70 ? n.texto.slice(0, 67) + "…" : n.texto;
       lista.push({ id: `nota:${n.id}`, nome: t, x: n.x, y: n.y, classe: `cq-nota${sel.nota === n.id ? " cq-nota-sel" : ""}${sel.moverNota === n.id ? " cq-movendo" : ""}` });
     }
-    return { lista, linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts })) };
+    return { lista, linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => ({ pts: t.pts, forma: t.forma })) };
   }
 
   function atualizarMarcas() {
@@ -2363,7 +2382,7 @@
     });
     visor.marcas(lista);
     visor.camada({ linhas, tracos });
-    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null, { aoMover: estado.cqBorracha ? moverBorracha : null, borracha: !!estado.cqBorracha });
+    visor.desenhar(estado.cqDesenho && !soLeitura(o) ? terminarTraco : null, { aoMover: estado.cqBorracha ? moverBorracha : null, borracha: !!estado.cqBorracha, toque: !!estado.cqPoste });
     const n = estado.cqNovo;
     const aj = estado.cqAjuste; // ajustando o vão: o 1º poste tocado fica marcado
     const vn = estado.cqVaoNovo;
@@ -4567,13 +4586,15 @@ ${pdfjs ? `<script>${seguro(pdfjs)}</script>` : `<script src="${PDFJS}pdf.min.js
       case "cq-rascunho": // liga e desliga o lápis
         estado.cqDesenho = !estado.cqDesenho;
         estado.cqBorracha = false;
+        estado.cqPoste = false;
         estado.cqNovo = null;
         estado.cqSel = null;
         estado.cqNota = null;
         if (estado.cqDesenho) avisar("Rascunho ligado: desenhe com um dedo. Dois dedos movem o croqui.", "guardado");
         return render();
-      case "cq-ferramenta": // lápis ou borracha
+      case "cq-ferramenta": // lápis, poste de aditivo ou borracha
         estado.cqBorracha = alvo.dataset.f === "borracha";
+        estado.cqPoste = alvo.dataset.f === "poste";
         borrachaFeita = 0;
         return render();
       case "cq-desfazer": { // volta o último traço feito ou apagado; sem histórico, tira o último traço desta folha

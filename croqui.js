@@ -17,6 +17,9 @@
   const BASE_AREA = CELULAR ? 4e6 : 7e6;
   const DETALHE_AREA = CELULAR ? 3e6 : 7e6;
   const IMAGEM_AREA = 7e6; // recortes e análise: o tamanho que a leitura precisa
+  // poste de aditivo ou alteração (quadrado azul do rascunho, pedido 18/12/2026): lado em fração da
+  // largura da folha. o azul fica do tamanho do símbolo do poste do projeto
+  const LADO_POSTE = 0.009;
   const ZOOM_MAX = 18; // vezes a folha inteira na tela
 
   const esc = (t) =>
@@ -730,17 +733,25 @@
       const W = this.W, H = this.H, n = (v) => Math.round(v * 100) / 100;
       const pts = (lista) => lista.map(([x, y]) => `${n(x * W)},${n(y * H)}`).join(" ");
       this.camadaEl.innerHTML = this._camada.linhas.map((l) => `<line x1="${n(l.x1 * W)}" y1="${n(l.y1 * H)}" x2="${n(l.x2 * W)}" y2="${n(l.y2 * H)}" class="${esc(l.classe || "")}" vector-effect="non-scaling-stroke"/>`).join("")
-        + [" cq-traco-borda", ""].map((b) => this._camada.tracos.map((t) => `<polyline points="${pts(t.pts)}" class="cq-traco ${esc(t.classe || "")}${b}" vector-effect="non-scaling-stroke"/>`).join("")).join("");
+        + [" cq-traco-borda", ""].map((b) => this._camada.tracos.filter((t) => t.forma !== "poste").map((t) => `<polyline points="${pts(t.pts)}" class="cq-traco ${esc(t.classe || "")}${b}" vector-effect="non-scaling-stroke"/>`).join("")).join("")
+        + this._camada.tracos.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => {
+          // lado em fração da largura da folha original (girada de lado, a largura é a altura)
+          const l = LADO_POSTE * (this.giro % 180 ? H : W), [x, y] = t.pts[0];
+          return `<rect x="${n(x * W - l / 2)}" y="${n(y * H - l / 2)}" width="${n(l)}" height="${n(l)}" class="cq-poste-novo" vector-effect="non-scaling-stroke"/>`;
+        }).join("");
     }
     /** liga o modo rascunho (`aoTerminar` recebe cada traço feito com o dedo) ou desliga (null).
      *  Um dedo desenha; dois dedos continuam movendo e aproximando o croqui. */
-    desenhar(aoTerminar, { aoMover = null, borracha = false } = {}) {
+    desenhar(aoTerminar, { aoMover = null, borracha = false, toque = false } = {}) {
       this._desenho = aoTerminar || null;
       // borracha: o traço do dedo vai saindo enquanto mexe (`aoMover`), para apagar na hora
       this._aoMover = aoTerminar ? aoMover : null;
       this._borracha = !!aoTerminar && borracha;
+      // toque (poste de aditivo): um toque só já vale, sem linha enquanto o dedo mexe
+      this._toque = !!aoTerminar && toque;
       this.el.classList.toggle("cq-desenhando", !!aoTerminar);
       this.el.classList.toggle("cq-apagando", this._borracha);
+      this.el.classList.toggle("cq-postando", this._toque);
     }
 
     /** pontos marcados nesta folha: [{ id, nome, x, y, classe }] */
@@ -963,7 +974,7 @@
           const r = rel(p);
           gesto = { tipo: "traco", pts: [this._naFolha(r.x, r.y)], ult: p };
           this._vivo = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-          this._vivo.setAttribute("class", this._borracha ? "cq-traco cq-traco-borracha" : "cq-traco cq-traco-vivo");
+          this._vivo.setAttribute("class", this._borracha ? "cq-traco cq-traco-borracha" : this._toque ? "cq-traco cq-traco-mira" : "cq-traco cq-traco-vivo");
           this._vivo.setAttribute("vector-effect", "non-scaling-stroke");
           this.camadaEl.appendChild(this._vivo);
           this._aoMover?.(gesto.pts);
@@ -1018,7 +1029,7 @@
           toque = null;
           this._vivo?.remove();
           this._vivo = null;
-          if ((pts.length >= 2 || this._borracha) && e.type === "pointerup") this._desenho?.(pts);
+          if ((pts.length >= 2 || this._borracha || this._toque) && e.type === "pointerup") this._desenho?.(pts);
           return;
         }
         if (dedos.size === 1) {
@@ -1248,7 +1259,7 @@
       await respirar(t, opcoes.pag || 1);
     }
   }
-  async function imagemUmaVez(proj, { pag = 1, marcas = [], linhas = [], tracos = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}, fator = 1) {
+  async function imagemUmaVez(proj, { pag = 1, marcas = [], linhas = [], tracos = [], postes = [], recorte = null, px = 2400, canvas = false, giro = 0, calma = false, fundo = null } = {}, fator = 1) {
     const doc = await abrir(proj);
     giro = giroValido(giro);
     marcas = marcas.map((m) => ({ ...m, tipo: m.tipo || "ponto" }));
@@ -1258,6 +1269,7 @@
       marcas = marcas.map((m) => { const [x, y] = gi(m.x, m.y); return { ...m, x, y }; });
       linhas = linhas.map((l) => { const [x1, y1] = gi(l.x1, l.y1), [x2, y2] = gi(l.x2, l.y2); return { ...l, x1, y1, x2, y2 }; });
       tracos = tracos.map((t) => t.map(([x, y]) => gi(x, y)));
+      postes = postes.map(([x, y]) => gi(x, y));
       if (recorte) { const [x, y] = gi(recorte.x, recorte.y); recorte = { ...recorte, x, y }; }
     }
     let escala, dx = 0, dy = 0, w, h;
@@ -1336,6 +1348,19 @@
       ctx.stroke();
     }
     ctx.restore();
+    // postes de aditivo (quadrado azul cheio, com borda branca para aparecer em cima do desenho)
+    if (postes.length) {
+      const l = Math.max(5, LADO_POSTE * (giro % 180 ? f.H : f.W) * escala);
+      ctx.save();
+      ctx.lineWidth = Math.max(1.5, l * 0.12);
+      ctx.strokeStyle = "#fff";
+      ctx.fillStyle = COR_LAPIS;
+      for (const [x, y] of postes) {
+        ctx.fillRect(X(x) - l / 2, Y(y) - l / 2, l, l);
+        ctx.strokeRect(X(x) - l / 2, Y(y) - l / 2, l, l);
+      }
+      ctx.restore();
+    }
     const pts = marcas.map((m) => {
       const e = medidasEtiqueta(ctx, m, r);
       const rm = m.tipo === "ponto" ? (m.destaque ? 15 : 11) * k : m.tipo === "vao" ? 10 * k : 6 * k;
@@ -1433,7 +1458,8 @@
         if (n.pag !== pag) continue;
         marcas.push({ tipo: "nota", nome: n.texto.length > 70 ? n.texto.slice(0, 67) + "…" : n.texto, x: n.x, y: n.y, cor: COR_NOTA });
       }
-      return { marcas, linhas, tracos: (an.tracos || []).filter((t) => t.pag === pag).map((t) => t.pts) };
+      const desta = (an.tracos || []).filter((t) => t.pag === pag);
+      return { marcas, linhas, tracos: desta.filter((t) => t.forma !== "poste").map((t) => t.pts), postes: desta.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => t.pts[0]) };
     };
     const geral = [];
     const giroDe = (pag) => giroValido(obra.projeto?.giros?.[pag]);
@@ -2704,5 +2730,5 @@
     return Promise.all([prepararLeitura(1), prepararLeitura(2), inclinacaoDaFolha(proj, pag)]);
   }
 
-  window.Croqui = { lerFaixa, Visor, imagem, paginas, paraPdf, croquiAnotado, acharPosteSimbolo, postesPerto, linhaDoVao, AZUL, prepararLeitura, prepararProjeto, acharPontos, corrigirNumeros, juntarCroquis, lerPoste, lerProjeto, COR_COM, COR_SEM, COR_VAO_SM };
+  window.Croqui = { LADO_POSTE, lerFaixa, Visor, imagem, paginas, paraPdf, croquiAnotado, acharPosteSimbolo, postesPerto, linhaDoVao, AZUL, prepararLeitura, prepararProjeto, acharPontos, corrigirNumeros, juntarCroquis, lerPoste, lerProjeto, COR_COM, COR_SEM, COR_VAO_SM };
 })();
