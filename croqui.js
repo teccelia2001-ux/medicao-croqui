@@ -17,10 +17,10 @@
   const BASE_AREA = CELULAR ? 4e6 : 7e6;
   const DETALHE_AREA = CELULAR ? 3e6 : 7e6;
   const IMAGEM_AREA = 7e6; // recortes e análise: o tamanho que a leitura precisa
-  // poste de aditivo ou alteração (rascunho, pedido 18/12/2026): o mesmo símbolo do poste do projeto
-  // (círculo com o quadrado cheio no meio), todo em azul. LADO_POSTE: diâmetro do círculo em fração
-  // da largura da folha; o quadrado e a espessura do círculo vão em proporção, como no projeto
-  const LADO_POSTE = 0.009, QUADRADO_POSTE = 0.45, ARO_POSTE = 0.09;
+  // poste de aditivo ou alteração (rascunho, pedido 18/12/2026): o quadrado do poste do projeto, com
+  // o contorno e metade pintada, em azul (sem o círculo). LADO_POSTE: lado do quadrado em fração da
+  // largura da folha (o tamanho do quadrado do projeto); BORDA_POSTE: espessura do contorno
+  const LADO_POSTE = 0.009, BORDA_POSTE = 0.1;
   const ZOOM_MAX = 18; // vezes a folha inteira na tela
 
   const esc = (t) =>
@@ -737,9 +737,10 @@
         + [" cq-traco-borda", ""].map((b) => this._camada.tracos.filter((t) => t.forma !== "poste").map((t) => `<polyline points="${pts(t.pts)}" class="cq-traco ${esc(t.classe || "")}${b}" vector-effect="non-scaling-stroke"/>`).join("")).join("")
         + this._camada.tracos.filter((t) => t.forma === "poste" && t.pts[0]).map((t) => {
           // lado em fração da largura da folha original (girada de lado, a largura é a altura)
-          const d = LADO_POSTE * (this.giro % 180 ? H : W), q = d * QUADRADO_POSTE, [x, y] = t.pts[0];
-          return `<g class="cq-poste-novo"><circle cx="${n(x * W)}" cy="${n(y * H)}" r="${n(d / 2 - (d * ARO_POSTE) / 2)}" stroke-width="${n(d * ARO_POSTE)}"/>`
-            + `<rect x="${n(x * W - q / 2)}" y="${n(y * H - q / 2)}" width="${n(q)}" height="${n(q)}"/></g>`;
+          const l = LADO_POSTE * (this.giro % 180 ? H : W), b = l * BORDA_POSTE, [x, y] = t.pts[0];
+          const x0 = x * W - l / 2, y0 = y * H - l / 2;
+          return `<g class="cq-poste-novo"><rect class="cq-poste-cheio" x="${n(x0)}" y="${n(y0)}" width="${n(l / 2)}" height="${n(l)}"/>`
+            + `<rect x="${n(x0 + b / 2)}" y="${n(y0 + b / 2)}" width="${n(l - b)}" height="${n(l - b)}" stroke-width="${n(b)}"/></g>`;
         }).join("");
     }
     /** liga o modo rascunho (`aoTerminar` recebe cada traço feito com o dedo) ou desliga (null).
@@ -1350,17 +1351,16 @@
       ctx.stroke();
     }
     ctx.restore();
-    // postes de aditivo: o símbolo do poste do projeto (círculo e quadrado cheio), em azul
+    // postes de aditivo: o quadrado do poste do projeto (contorno e metade pintada), em azul
     if (postes.length) {
-      const d = Math.max(9, LADO_POSTE * (giro % 180 ? f.H : f.W) * escala), q = d * QUADRADO_POSTE, aro = Math.max(1.2, d * ARO_POSTE);
+      const l = Math.max(7, LADO_POSTE * (giro % 180 ? f.H : f.W) * escala), b = Math.max(1.2, l * BORDA_POSTE);
       ctx.save();
-      ctx.lineWidth = aro;
+      ctx.lineWidth = b;
       ctx.strokeStyle = ctx.fillStyle = COR_LAPIS;
       for (const [x, y] of postes) {
-        ctx.beginPath();
-        ctx.arc(X(x), Y(y), d / 2 - aro / 2, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillRect(X(x) - q / 2, Y(y) - q / 2, q, q);
+        const x0 = X(x) - l / 2, y0 = Y(y) - l / 2;
+        ctx.fillRect(x0, y0, l / 2, l);
+        ctx.strokeRect(x0 + b / 2, y0 + b / 2, l - b, l - b);
       }
       ctx.restore();
     }

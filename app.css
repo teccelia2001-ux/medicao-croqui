@@ -1338,11 +1338,10 @@ body { max-width: 100vw; }
 }
 .voltar-medicao:active { filter: brightness(0.9); }
 
-/* rascunho: poste de aditivo ou alteração (o símbolo do poste do projeto, em azul) */
-.cq-poste-novo circle { fill: none; stroke: #0026ff; }
-.cq-poste-novo rect { fill: #0026ff; }
+/* rascunho: poste de aditivo ou alteração (o quadrado do poste do projeto, metade pintada, em azul) */
+.cq-poste-novo rect { fill: none; stroke: #0026ff; }
+.cq-poste-novo rect.cq-poste-cheio { fill: #0026ff; stroke: none; }
 .cq-traco-mira { display: none; }
 .cq-visor.cq-postando { cursor: crosshair; }
-/* ícone da ferramenta: círculo com o quadrado no meio (na cor do texto do botão) */
-.cq-poste-icone { display: inline-grid; place-items: center; width: 1em; height: 1em; border: 0.11em solid currentColor; border-radius: 50%; vertical-align: -0.15em; box-sizing: border-box; }
-.cq-poste-icone::after { content: ""; width: 0.4em; height: 0.4em; background: currentColor; }
+/* ícone da ferramenta: o quadrado com metade pintada (na cor do texto do botão) */
+.cq-poste-icone { display: inline-block; width: 0.85em; height: 0.85em; border: 0.12em solid currentColor; background: linear-gradient(90deg, currentColor 50%, transparent 50%); vertical-align: -0.1em; box-sizing: border-box; }
