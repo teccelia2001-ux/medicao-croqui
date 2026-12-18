@@ -1777,7 +1777,7 @@
     const fr = ([x, y]) => [Math.round((x / W) * 1e5) / 1e5, Math.round((y / H) * 1e5) / 1e5];
     let mudou = false;
     const novos = [];
-    const meio = (Croqui.LADO_POSTE * W) / 2 + r; // poste de aditivo: o quadrado e a folga do dedo
+    const meio = (Croqui.LADO_POSTE * W) / 2 + r; // poste de aditivo: o símbolo e a folga do dedo
     for (const t of an.tracos) {
       if (t.pag !== pag) { novos.push(t); continue; }
       if (t.forma === "poste") {
@@ -2207,8 +2207,8 @@
     const aj = estado.cqAjuste, vAj = aj && pontoPorId(aj.id), vn = estado.cqVaoNovo;
     const dica = vn ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no ${vn.pts.length ? `<b>fim</b> do vão (de ${esc(vn.pts[0].id ? nomeDoPoste(vn.pts[0].id) : "ponta livre")})` : "<b>início</b> do vão"}: no poste ou, fora dele, onde a linha vai</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
       : vAj ? `<div class="cq-dica cq-dica-mover"><span>📏 Toque no poste ${aj.pts.length ? `de fim (<b>${esc(pontaDoVao(vAj, "para"))}</b>)` : `de início (<b>${esc(pontaDoVao(vAj, "de"))}</b>)`}, na bolinha ou no lugar exato</span><button type="button" class="link" data-acao="cq-cancelar">Cancelar</button></div>`
-      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : estado.cqPoste ? "<i class=\"cq-quadrado\"></i> Poste de aditivo: toque onde fica o poste" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
-        <span class="cq-ferramentas" role="group" aria-label="Ferramenta">${[["lapis", "✏️ Lápis"], ["poste", `<i class="cq-quadrado"></i> Poste`], ["borracha", "🧽 Borracha"]].map(([f, rot]) => {
+      : estado.cqDesenho ? `<div class="cq-dica cq-dica-rascunho${estado.cqBorracha ? " cq-dica-borracha" : ""}"><span>${estado.cqBorracha ? "🧽 Borracha: passe o dedo no rascunho para apagar" : estado.cqPoste ? "<i class=\"cq-poste-icone\"></i> Poste de aditivo: toque onde fica o poste" : "✏️ Rascunho: desenhe com um dedo"} · dois dedos movem</span>
+        <span class="cq-ferramentas" role="group" aria-label="Ferramenta">${[["lapis", "✏️ Lápis"], ["poste", `<i class="cq-poste-icone"></i> Poste`], ["borracha", "🧽 Borracha"]].map(([f, rot]) => {
           const ativo = f === (estado.cqBorracha ? "borracha" : estado.cqPoste ? "poste" : "lapis");
           return `<button type="button" class="${ativo ? "ativo" : ""}" data-acao="cq-ferramenta" data-f="${f}" aria-pressed="${ativo}"${f === "poste" ? ` title="Quadrado azul: poste de aditivo ou alteração"` : ""}>${rot}</button>`;
         }).join("")}</span>
